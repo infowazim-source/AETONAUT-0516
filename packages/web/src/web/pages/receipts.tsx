@@ -1,11 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useSearch } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { MonthTabs, monthParams, useMonthFilter } from "../components/ui/month-tabs";
 import { Layout, PageHeader } from "../components/layout";
 import { fmtDateShort, fmtMoney, fmtNumber } from "../lib/format";
 import { groupByDay } from "../lib/day-groups";
 import { PAYMENT_METHODS } from "../types";
 import { ReceiptFormModal } from "../components/receipt-form-modal";
 import { AllocateCreditModal } from "../components/allocate-credit-modal";
+import { ReceiptRecordModal } from "../components/receipt-record-modal";
+import { ChequeRegistryTab } from "../components/receipts/cheque-registry-tab";
 import {
   Plus,
   Receipt as ReceiptIcon,
@@ -18,10 +22,12 @@ import {
   Link2,
   Coins,
   Trash2,
+  Pencil,
   Unlink,
   CalendarDays,
   List,
   CheckCircle2,
+  Landmark,
 } from "lucide-react";
 
 export type ReceiptRow = {
@@ -55,6 +61,7 @@ const TABS = [
   { key: "receipts", label: "Receipts", icon: ReceiptIcon },
   { key: "setoff", label: "Invoice Set-Off", icon: Link2 },
   { key: "credit", label: "Overpayments & Credit", icon: Coins },
+  { key: "cheques", label: "Cheques Registry (PDC)", icon: Landmark },
 ] as const;
 
 function statusBadge(status: string) {
@@ -73,14 +80,39 @@ export default function ReceiptsPage() {
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("receipts");
   const [formOpen, setFormOpen] = useState(false);
   const [allocTarget, setAllocTarget] = useState<ReceiptRow | null>(null);
+  const [editTarget, setEditTarget] = useState<ReceiptRow | null>(null);
   const [dayView, setDayView] = useState(true);
+  // Deep link from any clickable Receipt Number: /receipts?receipt=<id>
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const [recordId, setRecordId] = useState<number | null>(null);
+  const [focusChequeId, setFocusChequeId] = useState<number | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const id = Number(params.get("receipt"));
+    setRecordId(Number.isFinite(id) && id > 0 ? id : null);
+    // Deep links may also select a tab and a cheque (dashboard due-date alert).
+    const wanted = params.get("tab");
+    if (wanted && TABS.some((t) => t.key === wanted)) setTab(wanted as (typeof TABS)[number]["key"]);
+    const chq = Number(params.get("cheque"));
+    setFocusChequeId(Number.isFinite(chq) && chq > 0 ? chq : null);
+  }, [search]);
+  const closeRecord = () => {
+    setRecordId(null);
+    if (new URLSearchParams(search).get("receipt")) navigate("/receipts", { replace: true });
+  };
   const [filters, setFilters] = useState({ search: "", status: "", method: "", dateFrom: "", dateTo: "" });
+  const monthFilter = useMonthFilter();
 
   const queryString = useMemo(() => {
     const p = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => v && p.set(k, v));
+    // The month tab narrows the payment-date range the API already understands.
+    const range = monthParams(monthFilter.month, filters.dateFrom, filters.dateTo);
+    p.set("dateFrom", range.dateFrom);
+    p.set("dateTo", range.dateTo);
     return p.toString();
-  }, [filters]);
+  }, [filters, monthFilter.month]);
 
   const receiptsQuery = useQuery({
     queryKey: ["receipts", queryString],
@@ -164,6 +196,8 @@ export default function ReceiptsPage() {
       />
 
       <div className="p-8 space-y-5">
+        <MonthTabs value={monthFilter.month} onChange={monthFilter.setMonth} />
+
         {/* Summary */}
         <div className="grid grid-cols-4 gap-4">
           <SummaryCard icon={ReceiptIcon} label="Receipts" value={String(summary.count)} />
@@ -341,6 +375,7 @@ export default function ReceiptsPage() {
                                 r={r}
                                 onPrint={printReceipt}
                                 onAllocate={setAllocTarget}
+                                onEdit={setEditTarget}
                                 onDelete={(id) => {
                                   if (confirm("Delete this receipt? All linked invoice set-offs will be reversed."))
                                     deleteReceipt.mutate(id);
@@ -358,6 +393,7 @@ export default function ReceiptsPage() {
                             r={r}
                             onPrint={printReceipt}
                             onAllocate={setAllocTarget}
+                            onEdit={setEditTarget}
                             onDelete={(id) => {
                               if (confirm("Delete this receipt? All linked invoice set-offs will be reversed."))
                                 deleteReceipt.mutate(id);
@@ -400,7 +436,14 @@ export default function ReceiptsPage() {
                   <tbody>
                     {allocationRows.map(({ receipt, alloc }) => (
                       <tr key={alloc.id} className="border-b border-gray-50 hover:bg-gray-50">
-                        <td className="px-4 py-2.5 font-medium text-gray-900">{receipt.receiptNumber}</td>
+                        <td className="px-4 py-2.5">
+                          <Link
+                            href={`/receipts?receipt=${receipt.id}`}
+                            className="font-medium text-blue-600 hover:text-violet-600 hover:underline underline-offset-2"
+                          >
+                            {receipt.receiptNumber}
+                          </Link>
+                        </td>
                         <td className="px-4 py-2.5 text-gray-600">{receipt.customerName}</td>
                         <td className="px-4 py-2.5 text-gray-900 font-medium">{alloc.invoiceNumber}</td>
                         <td className="px-4 py-2.5 text-gray-600">{fmtDateShort(alloc.allocatedOn)}</td>
@@ -515,6 +558,9 @@ export default function ReceiptsPage() {
               )}
             </div>
           )}
+
+          {/* ── Cheques Registry (PDC) tab ── */}
+          {tab === "cheques" && <ChequeRegistryTab focusChequeId={focusChequeId} />}
         </div>
       </div>
 
@@ -526,6 +572,34 @@ export default function ReceiptsPage() {
             qc.invalidateQueries({ queryKey: ["receipts"] });
             qc.invalidateQueries({ queryKey: ["receipt-credit"] });
             qc.invalidateQueries({ queryKey: ["invoices"] });
+          }}
+        />
+      )}
+
+      {editTarget && (
+        <ReceiptFormModal
+          receipt={editTarget}
+          onClose={() => setEditTarget(null)}
+          onSaved={() => {
+            setEditTarget(null);
+            qc.invalidateQueries({ queryKey: ["receipts"] });
+            qc.invalidateQueries({ queryKey: ["receipt-credit"] });
+            qc.invalidateQueries({ queryKey: ["invoices"] });
+          }}
+        />
+      )}
+
+      {recordId !== null && (
+        <ReceiptRecordModal
+          receiptId={recordId}
+          onClose={closeRecord}
+          onEdit={(r) => {
+            closeRecord();
+            setEditTarget(r);
+          }}
+          onAllocate={(r) => {
+            closeRecord();
+            setAllocTarget(r);
           }}
         />
       )}
@@ -550,17 +624,25 @@ function ReceiptTableRow({
   r,
   onPrint,
   onAllocate,
+  onEdit,
   onDelete,
 }: {
   r: ReceiptRow;
   onPrint: (id: number) => void;
   onAllocate: (r: ReceiptRow) => void;
+  onEdit: (r: ReceiptRow) => void;
   onDelete: (id: number) => void;
 }) {
   return (
     <tr className="border-b border-gray-50 hover:bg-gray-50">
       <td className="px-4 py-2.5">
-        <div className="font-medium text-gray-900">{r.receiptNumber}</div>
+        <Link
+          href={`/receipts?receipt=${r.id}`}
+          title="Open the complete payment record"
+          className="font-medium text-blue-600 hover:text-violet-600 hover:underline underline-offset-2"
+        >
+          {r.receiptNumber}
+        </Link>
         <div className="text-[10px] text-gray-400">{r.paymentNumber}</div>
       </td>
       <td className="px-4 py-2.5 text-gray-600">{fmtDateShort(r.paymentDate)}</td>
@@ -593,6 +675,13 @@ function ReceiptTableRow({
               <Link2 size={13} />
             </button>
           )}
+          <button
+            onClick={() => onEdit(r)}
+            title="Edit receipt"
+            className="p-1.5 rounded-lg border border-violet-200 text-violet-600 hover:bg-violet-50"
+          >
+            <Pencil size={13} />
+          </button>
           <button
             onClick={() => onPrint(r.id)}
             title="Print receipt"

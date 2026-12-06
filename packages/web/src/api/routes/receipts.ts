@@ -4,6 +4,7 @@ import { db } from "../database";
 import * as schema from "../database/schema";
 import { renderReceiptPdf } from "../pdf/receipt-render";
 import { renderReceiptExcel, renderReceiptsListExcel } from "../excel/receipt-excel";
+import { recomputeInvoiceTotals } from "../services/payment-links";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -29,35 +30,8 @@ async function nextReceiptNumbers() {
  * inline invoice payments and receipt set-off allocations.
  */
 async function syncInvoiceTotals(invoiceId: number) {
-  const [inv] = await db.select().from(schema.invoices).where(eq(schema.invoices.id, invoiceId));
-  if (!inv) return;
-
-  const inline = await db
-    .select()
-    .from(schema.invoicePayments)
-    .where(eq(schema.invoicePayments.invoiceId, invoiceId));
-  const allocs = await db
-    .select()
-    .from(schema.receiptAllocations)
-    .where(eq(schema.receiptAllocations.invoiceId, invoiceId));
-
-  const paid = round2(
-    inline.reduce((s, p) => s + p.amount, 0) + allocs.reduce((s, a) => s + a.amountApplied, 0)
-  );
-  const balanceDue = round2(inv.invoiceTotal - paid);
-
-  let status = inv.status;
-  if (status !== "Cancelled") {
-    if (balanceDue <= 0.009) status = "Paid";
-    else if (paid > 0) status = "Partial";
-    else if (inv.dueDate && inv.dueDate < today()) status = "Overdue";
-    else status = inv.status === "Draft" ? "Draft" : "Sent";
-  }
-
-  await db
-    .update(schema.invoices)
-    .set({ paymentsReceivedTotal: paid, balanceDue, status })
-    .where(eq(schema.invoices.id, invoiceId));
+  // Central resolver: invoice payments + PO lines + receipt set-offs + cash register.
+  await recomputeInvoiceTotals(invoiceId);
 }
 
 async function receiptWithAllocations(id: number) {
@@ -129,7 +103,7 @@ async function autoAllocate(receiptId: number, customerId: number | null, availa
 export const receipts = new Hono()
   .get("/", async (c) => {
     const q = c.req.query();
-    const rows = await db.select().from(schema.receipts).orderBy(desc(schema.receipts.paymentDate), desc(schema.receipts.id));
+    const rows = await db.select().from(schema.receipts).orderBy(asc(schema.receipts.paymentDate), asc(schema.receipts.id));
     const allAllocs = await db.select().from(schema.receiptAllocations);
 
     let list = rows.map((r) => {
@@ -233,6 +207,43 @@ export const receipts = new Hono()
     );
   })
 
+  /** Unapplied overpayments / advances held for ONE customer — feeds the set-off picker. */
+  .get("/credit-balances/:customerId", async (c) => {
+    const customerId = Number(c.req.param("customerId"));
+    const rows = await db
+      .select()
+      .from(schema.receipts)
+      .where(eq(schema.receipts.customerId, customerId))
+      .orderBy(asc(schema.receipts.paymentDate));
+    const allAllocs = await db.select().from(schema.receiptAllocations);
+    const credits = rows
+      .map((r) => {
+        const allocated = round2(
+          allAllocs.filter((a) => a.receiptId === r.id).reduce((s, a) => s + a.amountApplied, 0)
+        );
+        return {
+          id: r.id,
+          receiptNumber: r.receiptNumber,
+          paymentNumber: r.paymentNumber,
+          paymentDate: r.paymentDate,
+          paymentMethod: r.paymentMethod,
+          referenceNumber: r.referenceNumber,
+          bank: r.bank,
+          amount: r.amount,
+          allocatedAmount: allocated,
+          unallocatedAmount: round2(r.amount - allocated),
+        };
+      })
+      .filter((r) => r.unallocatedAmount > 0.009);
+    return c.json(
+      {
+        credits,
+        totalCredit: round2(credits.reduce((s, r) => s + r.unallocatedAmount, 0)),
+      },
+      200
+    );
+  })
+
   /** Open invoices for a customer — feeds the set-off picker. */
   .get("/open-invoices/:customerId", async (c) => {
     const customerId = Number(c.req.param("customerId"));
@@ -260,7 +271,7 @@ export const receipts = new Hono()
   .get("/next-number", async (c) => c.json(await nextReceiptNumbers(), 200))
 
   .get("/excel", async (c) => {
-    const rows = await db.select().from(schema.receipts).orderBy(desc(schema.receipts.paymentDate));
+    const rows = await db.select().from(schema.receipts).orderBy(asc(schema.receipts.paymentDate));
     const allAllocs = await db.select().from(schema.receiptAllocations);
     const list = rows.map((r) => {
       const allocated = round2(
@@ -310,6 +321,10 @@ export const receipts = new Hono()
         paymentNumber,
         customerId: body.customerId ?? null,
         customerName: body.customerName ?? "",
+        customerPhone: body.customerPhone ?? null,
+        contactName: body.contactName ?? null,
+        customerRemark: body.customerRemark ?? null,
+        customerNotes: body.customerNotes ?? null,
         customerCode: body.customerCode ?? null,
         paymentDate: body.paymentDate || today(),
         paymentMethod: body.paymentMethod || "Cash",
@@ -409,20 +424,55 @@ export const receipts = new Hono()
     const [existing] = await db.select().from(schema.receipts).where(eq(schema.receipts.id, id));
     if (!existing) return c.json({ error: "Not found" }, 404);
 
+    const allocs = await db
+      .select()
+      .from(schema.receiptAllocations)
+      .where(eq(schema.receiptAllocations.receiptId, id));
+    const allocated = round2(allocs.reduce((s, a) => s + a.amountApplied, 0));
+
+    const amount = body.amount != null ? round2(Number(body.amount)) : existing.amount;
+    if (amount <= 0.009) return c.json({ error: "Amount received must be greater than zero." }, 400);
+    // A receipt can never be worth less than what has already been set off against
+    // invoices — the user must reverse a set-off line first.
+    if (amount < allocated - 0.009) {
+      return c.json(
+        {
+          error: `Amount cannot be less than the ${allocated.toFixed(
+            2,
+          )} already set off against invoices. Reverse a set-off line first.`,
+        },
+        400,
+      );
+    }
+
     await db
       .update(schema.receipts)
       .set({
         paymentDate: body.paymentDate ?? existing.paymentDate,
         paymentMethod: body.paymentMethod ?? existing.paymentMethod,
-        bank: body.bank ?? existing.bank,
-        referenceNumber: body.referenceNumber ?? existing.referenceNumber,
-        amount: body.amount != null ? round2(Number(body.amount)) : existing.amount,
+        bank: body.bank !== undefined ? body.bank : existing.bank,
+        referenceNumber: body.referenceNumber !== undefined ? body.referenceNumber : existing.referenceNumber,
+        amount,
         receivedBy: body.receivedBy ?? existing.receivedBy,
-        remark: body.remark ?? existing.remark,
+        remark: body.remark !== undefined ? body.remark : existing.remark,
+        customerName: body.customerName ? String(body.customerName) : existing.customerName,
+        customerPhone: body.customerPhone !== undefined ? body.customerPhone : existing.customerPhone,
+        contactName: body.contactName !== undefined ? body.contactName : existing.contactName,
+        customerRemark: body.customerRemark !== undefined ? body.customerRemark : existing.customerRemark,
+        customerNotes: body.customerNotes !== undefined ? body.customerNotes : existing.customerNotes,
       })
       .where(eq(schema.receipts.id, id));
 
+    // Allocation dates follow the receipt date so the ledger stays consistent.
+    if (body.paymentDate && body.paymentDate !== existing.paymentDate) {
+      await db
+        .update(schema.receiptAllocations)
+        .set({ allocatedOn: body.paymentDate })
+        .where(eq(schema.receiptAllocations.receiptId, id));
+    }
+
     await refreshReceiptStatus(id);
+    for (const a of allocs) if (a.invoiceId) await syncInvoiceTotals(a.invoiceId);
     return c.json({ receipt: await receiptWithAllocations(id) }, 200);
   })
 

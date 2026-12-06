@@ -52,6 +52,19 @@ function fmt(n: number) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** Signed markup -> amount only; the colour carries profit (green) / loss (red). */
+function plText(n: number) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return fmt(Math.abs(v));
+}
+
+function plColor(n: number) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  if (v > 0) return "#059669";
+  if (v < 0) return "#DC2626";
+  return "#9CA3AF";
+}
+
 export type LedgerCopy = "office" | "customer";
 
 const CUSTOMER_COPY_KEYS: (keyof LedgerRow)[] = [
@@ -60,6 +73,7 @@ const CUSTOMER_COPY_KEYS: (keyof LedgerRow)[] = [
   "poNumber",
   "invoiceNumber",
   "bookingRef",
+  "carrierSupplier",
   "gds",
   "airline",
   "agent",
@@ -84,6 +98,7 @@ const ALL_COLS: { key: keyof LedgerRow; label: string; width: number; align?: "r
   { key: "poNumber", label: "PO NUMBER", width: 58 },
   { key: "invoiceNumber", label: "INVOICE #", width: 70 },
   { key: "bookingRef", label: "BOOKING REF", width: 46 },
+  { key: "carrierSupplier", label: "CARRIER SUP.", width: 62 },
   { key: "gds", label: "GDS", width: 34 },
   { key: "airline", label: "AL", width: 24 },
   { key: "agent", label: "AGENT", width: 62 },
@@ -101,7 +116,7 @@ const ALL_COLS: { key: keyof LedgerRow; label: string; width: number; align?: "r
   { key: "bAddons", label: "B & ADD-ONS", width: 38, align: "right" },
   { key: "otherServices", label: "OTHER/S", width: 38, align: "right" },
   { key: "voidFee", label: "VOID FEE", width: 36, align: "right" },
-  { key: "markup", label: "MARKUP", width: 38, align: "right" },
+  { key: "markup", label: "MARKUP (P/L)", width: 86, align: "right" },
   { key: "invAmount", label: "INV AMOUNT", width: 46, align: "right" },
   { key: "paid", label: "PAID", width: 42, align: "right" },
   { key: "due", label: "DUE", width: 42, align: "right" },
@@ -202,8 +217,12 @@ export function LedgerDocument({
             <Text style={styles.summaryValue}>LKR {fmt(summary.consolidatedGdsCost)}</Text>
           </View>
           <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>CONSOLIDATED MARKUP PROFIT</Text>
-            <Text style={styles.summaryValue}>LKR {fmt(summary.consolidatedMarkupProfit)}</Text>
+            <Text style={styles.summaryLabel}>
+              {summary.consolidatedMarkupProfit < 0 ? "CONSOLIDATED MARKUP LOSS" : "CONSOLIDATED MARKUP PROFIT"}
+            </Text>
+            <Text style={[styles.summaryValue, { color: plColor(summary.consolidatedMarkupProfit) }]}>
+              {plText(summary.consolidatedMarkupProfit).replace("PROFIT ", "PROFIT LKR ").replace("LOSS ", "LOSS LKR ")}
+            </Text>
           </View>
           <View style={styles.summaryBox}>
             <Text style={styles.summaryLabel}>OUTSTANDING ACCOUNT BALANCE</Text>
@@ -230,13 +249,19 @@ export function LedgerDocument({
               const value =
                 col.key === "issueDate" || col.key === "dueDate"
                   ? fmtDate(raw as string)
-                  : typeof raw === "number"
-                    ? fmt(raw)
-                    : raw ?? "-";
+                  : col.key === "markup"
+                    ? plText(Number(raw ?? 0))
+                    : typeof raw === "number"
+                      ? fmt(raw)
+                      : raw ?? "-";
               return (
                 <Text
                   key={col.key}
-                  style={[styles.td, { width: col.width * scale, fontSize: bodyFont, textAlign: col.align ?? "left" }]}
+                  style={[
+                    styles.td,
+                    { width: col.width * scale, fontSize: bodyFont, textAlign: col.align ?? "left" },
+                    col.key === "markup" ? { color: plColor(Number(raw ?? 0)), fontFamily: "Helvetica-Bold" } : {},
+                  ]}
                 >
                   {clip(value, col.width * scale, bodyFont)}
                 </Text>

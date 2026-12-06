@@ -1,5 +1,6 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
 import type { SegmentRow, SegmentSummary } from "../routes/segments";
+import { BrandLockup } from "./logo";
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -101,10 +102,10 @@ export function SegmentCounterDocument({
     <Document title="Segment Counter" author="Aeronaut Travels (Pvt) Ltd">
       <Page size="A4" orientation="landscape" style={styles.page} wrap>
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brand}>AERONAUT TRAVELS (PVT) LTD</Text>
             <Text style={styles.brandSub}>IATA Accredited Travel Agent · Wattala, Sri Lanka</Text>
-          </View>
+          </BrandLockup>
           <View>
             <Text style={styles.title}>SEGMENT COUNTER</Text>
             <Text style={styles.titleSub}>GDS segment reconciliation · Booking desk bookings</Text>

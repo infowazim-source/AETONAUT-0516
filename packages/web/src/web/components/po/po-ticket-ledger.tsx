@@ -162,14 +162,12 @@ export function TicketLedgerSection({
   setTickets,
   autoCopy,
   setAutoCopy,
-  defaultAirline,
   defaultGds,
 }: {
   tickets: PoTicketItem[];
   setTickets: (v: PoTicketItem[]) => void;
   autoCopy: boolean;
   setAutoCopy: (v: boolean) => void;
-  defaultAirline: string;
   defaultGds?: string;
 }) {
   const update = (i: number, patch: Partial<PoTicketItem>) =>
@@ -184,6 +182,7 @@ export function TicketLedgerSection({
         {
           ...prev,
           passengerName: "",
+          airline: "",
           documentNo: prev.documentNo ? String(Number(prev.documentNo) + 1) : "",
           taxLines: prev.taxLines.map((t) => ({ ...t })),
         },
@@ -191,7 +190,8 @@ export function TicketLedgerSection({
     } else {
       setTickets([
         ...tickets,
-        { ...base, airline: defaultAirline || "", gds: defaultGds || "" },
+        // AL stays blank on every new row — entered manually per ticket.
+        { ...base, airline: "", gds: defaultGds || "" },
       ]);
     }
   };
@@ -243,13 +243,13 @@ export function TicketLedgerSection({
                   <th className="py-2 pr-2 w-32">Document No *</th>
                   <th className="py-2 pr-2 w-36">Sector</th>
                   <th className="py-2 pr-2 w-40">Passenger Name *</th>
-                  <th className="py-2 pr-2 w-12">AL</th>
+                  <th className="py-2 pr-2 w-14">AL</th>
                   <th className="py-2 pr-2 w-28">COS</th>
                   <th className="py-2 pr-2 w-28 text-right">Base Fare</th>
                   <th className="py-2 pr-2 w-16 text-right">Com %</th>
                   <th className="py-2 pr-2 w-24 text-right">Com Amt</th>
                   <th className="py-2 pr-2 w-24 text-right">Net Fare</th>
-                  <th className="py-2 pr-2 w-24 text-right">Tax</th>
+                  <th className="py-2 pr-2 w-24 text-right">Tax (T/Tax)</th>
                   <th className="py-2 pr-2 w-28 text-right">Balance Payable</th>
                   <th className="py-2 pr-2 w-20 text-right">Void Fee</th>
                   <th className="py-2 pr-2 w-24 text-right">Markup</th>
@@ -316,13 +316,16 @@ export function TicketLedgerSection({
                           value={t.airline}
                           onChange={(e) =>
                             update(i, {
-                              airline: e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2),
+                              // AL code: up to 3 characters, letters and digits only.
+                              airline: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3),
                             })
                           }
                           className={`${cellInput} font-mono uppercase`}
                           placeholder="UL"
-                          maxLength={2}
-                          title="2-letter IATA airline code (e.g. UL)"
+                          maxLength={3}
+                          inputMode="text"
+                          pattern="[A-Za-z0-9]{1,3}"
+                          title="Airline code — max 3 characters, letters and numbers only (e.g. UL, 6E, 603)"
                         />
                       </td>
 
@@ -362,9 +365,14 @@ export function TicketLedgerSection({
                       <td className="py-2 pr-2 text-right tabular-nums text-gray-900">{fmtNumber(c.netFare)}</td>
                       <td className="py-2 pr-2">
                         <input
-                          value={c.taxLinesTotal > 0 ? fmtNumber(c.taxLinesTotal) : String(t.tax ?? "")}
-                          disabled={c.taxLinesTotal > 0}
+                          value={c.taxLineCalcs.length > 0 ? fmtNumber(c.netTaxTotal) : String(t.tax ?? "")}
+                          disabled={c.taxLineCalcs.length > 0}
                           onChange={(e) => update(i, { tax: e.target.value.replace(/[^0-9.]/g, "") })}
+                          title={
+                            c.taxLineCalcs.length > 0
+                              ? `T/Tax Amount — tax lines ${fmtNumber(c.taxLinesTotal)} less Com % ${fmtNumber(c.taxCommTotal)}`
+                              : "Total taxes & levies"
+                          }
                           className={`${cellInput} text-right tabular-nums disabled:bg-gray-50 disabled:text-gray-500`}
                         />
                       </td>
@@ -381,8 +389,16 @@ export function TicketLedgerSection({
                       <td className="py-2 pr-2">
                         <input
                           value={String(t.markup ?? "")}
-                          onChange={(e) => update(i, { markup: e.target.value.replace(/[^0-9.]/g, "") })}
-                          className={`${cellInput} text-right tabular-nums text-emerald-700`}
+                          onChange={(e) => {
+                            // Markup may be negative (loss) — keep a single leading minus.
+                            const raw = e.target.value.replace(/[^0-9.-]/g, "");
+                            const neg = raw.trim().startsWith("-");
+                            update(i, { markup: (neg ? "-" : "") + raw.replace(/-/g, "") });
+                          }}
+                          placeholder="+/-"
+                          className={`${cellInput} text-right tabular-nums ${
+                            Number(t.markup) < 0 ? "text-red-600" : "text-emerald-700"
+                          }`}
                         />
                       </td>
                       <td className="py-2 pr-2 text-right tabular-nums font-semibold text-gray-900">
@@ -417,13 +433,17 @@ export function TicketLedgerSection({
           <div className="mt-5 bg-gray-900 rounded-xl py-4 px-6 grid grid-cols-3 md:grid-cols-6 gap-4">
             <DarkStat label="Base Ticket Fare" value={`LKR ${fmtNumber(totals.base)}`} />
             <DarkStat
-              label="Commission Retained"
+              label="Commission"
               value={`LKR ${signedMoney(totals.comm)}`}
               accent={totals.comm < 0 ? "text-red-400" : "text-emerald-400"}
             />
             <DarkStat label="Net Carrier Fare" value={`LKR ${fmtNumber(totals.net)}`} />
             <DarkStat label="Taxes Total" value={`LKR ${fmtNumber(totals.tax)}`} accent="text-violet-300" />
-            <DarkStat label="Markup Generated" value={`+ LKR ${fmtNumber(totals.markup)}`} accent="text-emerald-400" />
+            <DarkStat
+              label={totals.markup < 0 ? "Markup Loss" : "Markup Generated"}
+              value={`${totals.markup < 0 ? "- " : "+ "}LKR ${fmtNumber(Math.abs(totals.markup))}`}
+              accent={totals.markup < 0 ? "text-red-400" : "text-emerald-400"}
+            />
             <DarkStat label="Segment Counter" value={`${totals.segments} SEG`} accent="text-blue-300" />
           </div>
         )}
@@ -432,7 +452,7 @@ export function TicketLedgerSection({
       <Section
         index="4"
         title="Tax Lines breakdown"
-        subtitle="Tax breakdown per passenger — add code, amount and commission %"
+        subtitle="Tax breakdown per passenger — each line's Com % is deducted from that tax to give its T/Tax Amount"
       >
         {tickets.length === 0 ? (
           <div className="text-center text-sm text-gray-400 py-8 border border-dashed border-gray-200 rounded-xl">
@@ -446,7 +466,7 @@ export function TicketLedgerSection({
               <span className="text-right">Amount</span>
               <span className="text-right">Com%</span>
               <span className="text-right">Com/Amt</span>
-              <span className="text-right">T/Tax</span>
+              <span className="text-right">T/Tax Amt</span>
               <span className="text-right">Add Tax</span>
             </div>
 
@@ -522,15 +542,20 @@ export function TicketLedgerSection({
                           className={`text-right text-[12px] py-1.5 tabular-nums font-medium ${
                             n(l.amount) * n(l.commPercent) < 0 ? "text-red-600" : "text-emerald-600"
                           }`}
+                          title="Deducted from this tax line"
                         >
-                          {signedMoney((n(l.amount) * n(l.commPercent)) / 100)}
+                          {signedMoney(c.taxLineCalcs[li]?.commAmount ?? 0)}
                         </p>
                       ))}
                     </div>
                     <div className="space-y-2">
                       {t.taxLines.map((l, li) => (
-                        <p key={li} className="text-right text-[12px] py-1.5 tabular-nums text-gray-900">
-                          {fmtNumber(n(l.amount) - (n(l.amount) * n(l.commPercent)) / 100)}
+                        <p
+                          key={li}
+                          className="text-right text-[12px] py-1.5 tabular-nums font-medium text-gray-900"
+                          title="T/Tax Amount = Tax − Com % on that tax line"
+                        >
+                          {fmtNumber(c.taxLineCalcs[li]?.netTax ?? 0)}
                         </p>
                       ))}
                       {t.taxLines.length > 0 && (

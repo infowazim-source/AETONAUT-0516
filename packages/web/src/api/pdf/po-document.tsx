@@ -1,4 +1,28 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { BrandLockup } from "./logo";
+
+/**
+ * Profit / Loss on a purchase order is the signed Markup total from the Ticket
+ * Items Detailed Ledger. The minus sign only identifies a loss internally —
+ * the document shows LOSS, never a negative profit.
+ */
+function plLabel() {
+  return "Profit / Loss (Markup)";
+}
+
+function plValue(markupTotal: number) {
+  const v = Math.round((Number(markupTotal) || 0) * 100) / 100;
+  if (v === 0) return "NO PROFIT / NO LOSS";
+  const abs = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${v > 0 ? "PROFIT" : "LOSS"} LKR ${abs}`;
+}
+
+function plColor(markupTotal: number) {
+  const v = Math.round((Number(markupTotal) || 0) * 100) / 100;
+  if (v > 0) return "#059669";
+  if (v < 0) return "#DC2626";
+  return "#9CA3AF";
+}
 
 export type PoPdfData = {
   poNumber: string;
@@ -38,6 +62,19 @@ export type PoPdfData = {
   otherServices: any[];
   passengers: any[];
   payments: any[];
+  /** Unified received-payment feed: PO lines + receipts (PAY-000001) + cash entries. */
+  linkedPayments?: {
+    key?: string;
+    paymentNumber?: string | null;
+    documentNumber?: string | null;
+    date: string;
+    method: string;
+    bank?: string | null;
+    reference?: string | null;
+    amount: number;
+    direction?: "in" | "out";
+    sourceLabel?: string | null;
+  }[];
 };
 
 export type PoCopy = "supplier" | "customer" | "office";
@@ -50,6 +87,12 @@ function fmtDate(value?: string | null) {
   const d = new Date(value);
   if (isNaN(d.getTime())) return value;
   return `${String(d.getDate()).padStart(2, "0")}${MONTHS[d.getMonth()]}${String(d.getFullYear()).slice(2)}`;
+}
+
+/** AL codes column: "UL / 603" (carrier code + numeric stock code). */
+function alCodes(t: { airline?: string | null; alCode?: string | null }) {
+  const parts = [String(t.airline || "").trim(), String(t.alCode || "").trim()].filter(Boolean);
+  return parts.length ? parts.join(" / ") : "-";
 }
 
 function money(n: number) {
@@ -96,9 +139,9 @@ const s = StyleSheet.create({
     paddingBottom: 3,
     marginBottom: 2,
   },
-  thText: { fontSize: 5.6, fontWeight: 700, color: "#6B7280", letterSpacing: 0.4 },
+  thText: { fontSize: 5.6, fontWeight: 700, color: "#6B7280", letterSpacing: 0.4, paddingRight: 3 },
   tr: { flexDirection: "row", paddingVertical: 3, borderBottomWidth: 0.5, borderBottomColor: "#F0F0F0" },
-  td: { fontSize: 7 },
+  td: { fontSize: 7, paddingRight: 3 },
 
   totalsWrap: { flexDirection: "row", justifyContent: "flex-end", marginTop: 10 },
   totalsBox: { width: "52%" },
@@ -136,6 +179,20 @@ const s = StyleSheet.create({
   footerLabel: { fontSize: 5.2, fontWeight: 700, color: "#9CA3AF", letterSpacing: 0.4, marginBottom: 2 },
   footerValue: { fontSize: 6.4 },
 
+  recvRow: { flexDirection: "row", alignItems: "center", paddingVertical: 2.5, borderBottomWidth: 0.5, borderBottomColor: "#F0F0F0" },
+  recvRef: { fontSize: 7, fontWeight: 700, color: "#374151", letterSpacing: 0.2, marginRight: 6 },
+  recvMethod: { fontSize: 7, color: "#4B5563", marginRight: 6 },
+  recvAmount: { fontSize: 7.4, fontWeight: 700, color: "#047857", marginRight: 6 },
+  recvDate: { fontSize: 7, color: "#6B7280" },
+  recvSource: { fontSize: 6.2, color: "#9CA3AF", marginLeft: "auto" },
+  recvTotalRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    borderTopColor: "#111111",
+    marginTop: 4,
+    paddingTop: 4,
+  },
   note: { fontSize: 6.6, color: "#6B7280", marginTop: 6, lineHeight: 1.4 },
   mono: { fontFamily: "Courier", fontSize: 6.4, color: "#374151", lineHeight: 1.35 },
 });
@@ -179,15 +236,22 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
   const showCost = copy !== "customer";
   const copyLabel =
     copy === "supplier" ? "SUPPLIER COPY" : copy === "customer" ? "CUSTOMER COPY" : "OFFICE COPY";
+  // Every payment credited to this purchase order or its invoice: PO lines,
+  // receipts (PAY-000001) and Daily Cash Flow entries.
+  const received = (data.linkedPayments ?? []).filter((p) => (p.direction ?? "in") === "in");
+  const receivedTotal = received.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  // Totals panel must agree with the PAYMENTS RECEIVED block above it.
+  const totalReceived = data.linkedPayments ? receivedTotal : data.totalReceived;
+  const customerDue = Math.max(0, data.grandTotalCustomer - totalReceived);
 
   return (
     <Document>
       <Page size="A4" orientation="portrait" style={s.page}>
         <View style={s.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={s.brand}>AERONAUT TRAVELS</Text>
             <Text style={s.tagline}>IATA ACCREDITED TRAVEL MANAGEMENT</Text>
-          </View>
+          </BrandLockup>
           <View>
             <Text style={s.title}>PURCHASE ORDER.</Text>
             <Text style={s.subtitle}>
@@ -247,15 +311,16 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
             <Head
               cells={[
                 { w: "4%", v: "NO" },
-                { w: "17%", v: "PASSENGER" },
+                { w: "15%", v: "PASSENGER" },
+                { w: "7%", v: "AL CODES" },
                 { w: "12%", v: "DOCUMENT NO" },
-                { w: "12%", v: "SECTOR" },
-                { w: "7%", v: "COS" },
+                { w: "11%", v: "SECTOR" },
+                { w: "6%", v: "COS" },
                 { w: "10%", v: "BASE FARE", align: "right" },
                 { w: "8%", v: "COM AMT", align: "right" },
-                { w: "9%", v: "TAX", align: "right" },
-                { w: "9%", v: "MARKUP", align: "right" },
-                { w: "12%", v: "TOTAL", align: "right" },
+                { w: "8%", v: "TAX", align: "right" },
+                { w: "8%", v: "MARKUP", align: "right" },
+                { w: "11%", v: "TOTAL", align: "right" },
               ]}
             />
             {data.ticketItems.map((t, i) => (
@@ -263,15 +328,16 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
                 key={i}
                 cells={[
                   { w: "4%", v: String(i + 1) },
-                  { w: "17%", v: t.passengerName || "TRAVELLER TBD" },
+                  { w: "15%", v: t.passengerName || "TRAVELLER TBD" },
+                  { w: "7%", v: alCodes(t) },
                   { w: "12%", v: t.documentNo || "-" },
-                  { w: "12%", v: t.sector || "-" },
-                  { w: "7%", v: (t.cos || "").slice(0, 8) },
+                  { w: "11%", v: t.sector || "-" },
+                  { w: "6%", v: (t.cos || "").slice(0, 8) },
                   { w: "10%", v: money(t.baseFare), align: "right" },
                   { w: "8%", v: money(t.commAmount), align: "right" },
-                  { w: "9%", v: money(t.tax), align: "right" },
-                  { w: "9%", v: money(t.markup), align: "right" },
-                  { w: "12%", v: money(t.lineTotal), align: "right", bold: true },
+                  { w: "8%", v: money(t.tax), align: "right" },
+                  { w: "8%", v: money(t.markup), align: "right" },
+                  { w: "11%", v: money(t.lineTotal), align: "right", bold: true },
                 ]}
               />
             ))}
@@ -281,12 +347,13 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
             <Head
               cells={[
                 { w: "5%", v: "NO" },
-                { w: "26%", v: "PASSENGER" },
-                { w: "16%", v: "DOCUMENT NO" },
-                { w: "16%", v: "SECTOR" },
-                { w: "10%", v: "COS" },
-                { w: "12%", v: "PAX TYPE" },
-                { w: "15%", v: "TOTAL", align: "right" },
+                { w: "23%", v: "PASSENGER" },
+                { w: "9%", v: "AL CODES" },
+                { w: "15%", v: "DOCUMENT NO" },
+                { w: "15%", v: "SECTOR" },
+                { w: "9%", v: "COS" },
+                { w: "10%", v: "PAX TYPE" },
+                { w: "14%", v: "TOTAL", align: "right" },
               ]}
             />
             {data.ticketItems.map((t, i) => (
@@ -294,12 +361,13 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
                 key={i}
                 cells={[
                   { w: "5%", v: String(i + 1) },
-                  { w: "26%", v: t.passengerName || "TRAVELLER TBD" },
-                  { w: "16%", v: t.documentNo || "-" },
-                  { w: "16%", v: t.sector || "-" },
-                  { w: "10%", v: (t.cos || "").slice(0, 8) },
-                  { w: "12%", v: t.paxType || "Adult" },
-                  { w: "15%", v: money(t.lineTotal), align: "right", bold: true },
+                  { w: "23%", v: t.passengerName || "TRAVELLER TBD" },
+                  { w: "9%", v: alCodes(t) },
+                  { w: "15%", v: t.documentNo || "-" },
+                  { w: "15%", v: t.sector || "-" },
+                  { w: "9%", v: (t.cos || "").slice(0, 8) },
+                  { w: "10%", v: t.paxType || "Adult" },
+                  { w: "14%", v: money(t.lineTotal), align: "right", bold: true },
                 ]}
               />
             ))}
@@ -389,6 +457,33 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
           </>
         )}
 
+        {received.length > 0 && (
+          <>
+            <Text style={s.sectionTitle}>PAYMENTS RECEIVED</Text>
+            {received.map((p, i) => (
+              <View style={s.recvRow} key={p.key ?? i} wrap={false}>
+                {p.paymentNumber ? (
+                  <Text style={s.recvRef}>PAYMENT NO. {p.paymentNumber}</Text>
+                ) : p.documentNumber ? (
+                  <Text style={s.recvRef}>PAYMENT NO. {p.documentNumber}</Text>
+                ) : null}
+                <Text style={s.recvMethod}>{(p.method || "-").toUpperCase()}</Text>
+                <Text style={s.recvAmount}>
+                  {data.baseCurrency} {money(p.amount)}
+                </Text>
+                <Text style={s.recvDate}>on {p.date}</Text>
+                {p.sourceLabel ? <Text style={s.recvSource}>{p.sourceLabel}</Text> : null}
+              </View>
+            ))}
+            <View style={s.recvTotalRow}>
+              <Text style={s.grandLabel}>Total Payments Received</Text>
+              <Text style={[s.grandValue, { color: "#047857" }]}>
+                {data.baseCurrency} {money(receivedTotal)}
+              </Text>
+            </View>
+          </>
+        )}
+
         <View style={s.totalsWrap}>
           <View style={s.totalsBox}>
             {showCost && (
@@ -398,18 +493,33 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
                   <Text style={s.totValue}>{money(data.baseFareTotal)}</Text>
                 </View>
                 <View style={s.totRow}>
-                  <Text style={s.totLabel}>Commission Retained</Text>
-                  <Text style={s.totValue}>- {money(data.commissionTotal)}</Text>
-                </View>
-                <View style={s.totRow}>
-                  <Text style={s.totLabel}>Markup</Text>
-                  <Text style={s.totValue}>{money(data.markupTotal)}</Text>
+                  <Text style={s.totLabel}>Commission Taken</Text>
+                  <Text style={s.totValue}>
+                    {data.commissionTotal < 0 ? "- " : ""}
+                    {money(Math.abs(data.commissionTotal))}
+                  </Text>
                 </View>
               </>
             )}
             <View style={s.totRow}>
               <Text style={s.totLabel}>Taxes &amp; Levies</Text>
               <Text style={s.totValue}>{money(data.taxTotal)}</Text>
+            </View>
+            {showCost && (
+              <View style={s.totRow}>
+                <Text style={s.totLabel}>Markup</Text>
+                <Text style={s.totValue}>{money(data.markupTotal)}</Text>
+              </View>
+            )}
+            {showCost && (
+              <View style={s.totRow}>
+                <Text style={s.totLabel}>Net Payable (Supplier)</Text>
+                <Text style={s.totValue}>{money(data.netPayableSupplier)}</Text>
+              </View>
+            )}
+            <View style={s.totRow}>
+              <Text style={s.totLabel}>Combined Ticket Total</Text>
+              <Text style={s.totValue}>{money(data.combinedTicketTotal)}</Text>
             </View>
             <View style={s.totRow}>
               <Text style={s.totLabel}>Baggage &amp; Add-ons</Text>
@@ -419,19 +529,15 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
               <Text style={s.totLabel}>Other Services</Text>
               <Text style={s.totValue}>{money(data.otherServicesTotal)}</Text>
             </View>
-            <View style={s.totRow}>
-              <Text style={s.totLabel}>Combined Ticket Total</Text>
-              <Text style={s.totValue}>{money(data.combinedTicketTotal)}</Text>
-            </View>
             {showCost && (
               <View style={s.totRow}>
-                <Text style={s.totLabel}>Net Payable (Supplier)</Text>
-                <Text style={s.totValue}>{money(data.netPayableSupplier)}</Text>
+                <Text style={s.totLabel}>{plLabel()}</Text>
+                <Text style={[s.totValue, { color: plColor(data.profitTotal) }]}>{plValue(data.profitTotal)}</Text>
               </View>
             )}
             <View style={s.totRow}>
               <Text style={s.totLabel}>Total Received</Text>
-              <Text style={s.totValue}>{money(data.totalReceived)}</Text>
+              <Text style={s.totValue}>{money(totalReceived)}</Text>
             </View>
             <View style={s.grandRow}>
               <Text style={s.grandLabel}>
@@ -439,7 +545,7 @@ export function PoDocument({ data, copy }: { data: PoPdfData; copy: PoCopy }) {
               </Text>
               <Text style={s.grandValue}>
                 {data.baseCurrency}{" "}
-                {money(copy === "supplier" ? data.netPayableSupplier : data.outstandingDebt)}
+                {money(copy === "supplier" ? data.netPayableSupplier : customerDue)}
               </Text>
             </View>
           </View>

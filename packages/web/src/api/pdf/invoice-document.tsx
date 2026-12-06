@@ -1,12 +1,24 @@
+import { cloneElement } from "react";
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { BrandLockup } from "./logo";
 
 type TicketItem = {
   pnr: string | null;
+  alCode?: string | null;
   ticketNo: string | null;
   passengerName: string;
   sector: string | null;
   airline: string | null;
   cos: string | null;
+  total: number;
+};
+
+type BaggageItem = {
+  type: string;
+  description: string | null;
+  passengerName: string | null;
+  refNumber: string | null;
+  note: string | null;
   total: number;
 };
 
@@ -25,6 +37,8 @@ type Payment = {
 };
 
 type BankAccount = {
+  accountName?: string | null;
+  note?: string | null;
   bankName: string;
   accountNumber: string;
   branch: string | null;
@@ -44,17 +58,54 @@ export type InvoicePdfData = {
     customerPhone: string | null;
     customerEmail: string | null;
     ticketSubtotal: number;
+    baggageTotal: number;
     otherServicesTotal: number;
     invoiceTotal: number;
     paymentsReceivedTotal: number;
     balanceDue: number;
+    showBroughtForward?: boolean;
+    billToFields?: string | null;
     cardSurchargeNote: string | null;
   };
   ticketItems: TicketItem[];
+  baggageItems: BaggageItem[];
   serviceItems: ServiceItem[];
   payments: Payment[];
+  /** Unified feed: invoice payments + PO lines + receipt set-offs + cash register. */
+  linkedPayments?: {
+    key: string;
+    paymentNumber: string | null;
+    documentNumber: string | null;
+    date: string;
+    method: string;
+    amount: number;
+    source: string;
+    sourceLabel: string;
+  }[];
   bankAccounts: BankAccount[];
+  /** Earlier unpaid invoices of the same customer, rolled into the Total Balance Due. */
+  broughtForward?: {
+    rows: {
+      invoiceNumber: string;
+      issueDate: string;
+      dueDate: string;
+      invoiceTotal: number;
+      paymentsReceivedTotal: number;
+      balanceDue: number;
+    }[];
+    total: number;
+    count: number;
+  };
 };
+
+/** Document no. printed with its airline numeric code: 603-2903674362. */
+function docNo(item: { alCode?: string | null; ticketNo?: string | null }) {
+  const ticket = (item.ticketNo ?? "").trim();
+  const al = (item.alCode ?? "").trim();
+  if (!ticket) return al;
+  if (!al || ticket.includes("-")) return ticket;
+  return `${al}-${ticket}`;
+}
 
 function fmtMoney(n: number) {
   return `LKR ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -139,6 +190,17 @@ const styles = StyleSheet.create({
   itemSub: { fontSize: 6.8, color: "#6B7280", marginTop: 2 },
   paxText: { fontSize: 7.6, color: "#374151" },
   totalText: { fontSize: 8, fontWeight: 700 },
+  sectionBar: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "#F3F4F6",
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    marginTop: 8,
+  },
+  sectionTitle: { fontSize: 6.6, fontWeight: 700, color: "#374151", letterSpacing: 0.6 },
+  sectionTotal: { fontSize: 7, fontWeight: 700, color: "#111111" },
   subtotalRow: {
     flexDirection: "row",
     justifyContent: "flex-end",
@@ -165,7 +227,7 @@ const styles = StyleSheet.create({
   amexBadge: { width: 30, height: 18, backgroundColor: "#2E77BB", borderRadius: 2, alignItems: "center", justifyContent: "center" },
   amexText: { color: "#FFFFFF", fontSize: 5.5, fontWeight: 700 },
   paymentNoteText: { fontSize: 6.5, color: "#6B7280", marginBottom: 6, lineHeight: 1.4 },
-  chequeNote: { fontSize: 6.5, fontWeight: 700, color: "#374151", marginBottom: 8 },
+  chequeNote: { fontSize: 6.5, fontWeight: 700, color: "#374151", marginTop: 6, marginBottom: 8 },
   bankRow: { flexDirection: "row", gap: 8 },
   bankBox: { flex: 1, borderWidth: 0.6, borderColor: "#D1D5DB", padding: 6, borderRadius: 2 },
   bankName: { fontSize: 7, fontWeight: 700, marginBottom: 2 },
@@ -191,6 +253,7 @@ const styles = StyleSheet.create({
   paymentsMethod: { fontWeight: 700, color: "#111111", marginRight: 5 },
   paymentsAmount: { fontWeight: 700, color: "#059669", marginRight: 5 },
   paymentsDate: { color: "#9CA3AF" },
+  paymentsRef: { fontWeight: 700, color: "#374151", letterSpacing: 0.2, marginRight: 5 },
   signatureBlock: { marginTop: 46, alignItems: "flex-end" },
   signatureLine: { width: 150, borderTopWidth: 0.6, borderTopColor: "#9CA3AF", marginBottom: 4 },
   signatureText: { fontSize: 7, fontWeight: 700, textAlign: "right", color: "#374151" },
@@ -207,15 +270,43 @@ const styles = StyleSheet.create({
   footerColValue: { fontSize: 6.6, color: "#111111" },
 });
 
-export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, bankAccounts }: InvoicePdfData) {
+/** Renders one invoice as a single A4 page. Reused for single and bulk (multi-invoice) PDFs. */
+export function InvoicePage({
+  invoice,
+  ticketItems,
+  baggageItems = [],
+  serviceItems,
+  payments,
+  linkedPayments,
+  bankAccounts,
+  broughtForward,
+}: InvoicePdfData) {
+  // Brought-forward block only prints when the invoice switch is explicitly on AND the
+  // customer actually has earlier unpaid invoices. Hidden is the default.
+  const bfRows = invoice.showBroughtForward === true ? broughtForward?.rows ?? [] : [];
+  const bfTotal = bfRows.length > 0 ? broughtForward?.total ?? 0 : 0;
+  const showBf = bfRows.length > 0;
+  const totalBalanceDue = Math.round((invoice.balanceDue + bfTotal) * 100) / 100;
+  const paymentLines =
+    linkedPayments && linkedPayments.length > 0
+      ? linkedPayments
+      : payments.map((p, idx) => ({
+          key: `P-${idx}`,
+          paymentNumber: null,
+          documentNumber: null,
+          date: p.date,
+          method: p.method,
+          amount: p.amount,
+          source: "Invoice",
+          sourceLabel: "Recorded on invoice",
+        }));
   return (
-    <Document title={invoice.invoiceNumber}>
       <Page size="A4" style={styles.page} wrap>
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brandName}>AERONAUT TRAVELS</Text>
             <Text style={styles.tagline}>YOUR INTERNATIONAL TRAVEL PARTNER</Text>
-          </View>
+          </BrandLockup>
           <Text style={styles.invoiceTitle}>INVOICE.</Text>
         </View>
 
@@ -245,12 +336,31 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
         <View style={styles.billRow}>
           <View>
             <Text style={styles.billLabel}>BILL TO</Text>
-            <Text style={styles.billName}>{invoice.customerName}</Text>
-            {invoice.customerCompany ? <Text style={styles.itemSub}>{invoice.customerCompany}</Text> : null}
+            {(() => {
+              // Lines print in the order stored in billToFields (Option 1: name, company, address;
+              // Option 2: company, name, address). The first printed line is the bold one.
+              const f = (invoice.billToFields ?? "name,company").split(",");
+              const text: Record<string, string | null | undefined> = {
+                name: invoice.customerName,
+                company: invoice.customerCompany,
+                address: invoice.customerAddress,
+              };
+              const lines = f.filter((k) => text[k]);
+              if (!lines.length) lines.push("name");
+              return (
+                <>
+                  {lines.map((k, i) => (
+                    <Text key={k} style={i === 0 ? styles.billName : [styles.itemSub, { maxWidth: 260 }]}>
+                      {text[k] ?? ""}
+                    </Text>
+                  ))}
+                </>
+              );
+            })()}
           </View>
           <View>
             <Text style={styles.balanceDueLabel}>BALANCE DUE</Text>
-            <Text style={styles.balanceDueValue}>{fmtMoney(invoice.balanceDue)}</Text>
+            <Text style={styles.balanceDueValue}>{fmtMoney(totalBalanceDue)}</Text>
           </View>
         </View>
 
@@ -265,7 +375,7 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
           <View style={styles.tRow} key={`t-${idx}`} wrap={false}>
             <View style={styles.colDesc}>
               <Text style={styles.itemMain}>
-                {item.pnr} {item.ticketNo ? `| ${item.ticketNo}` : ""}
+                {item.pnr} {docNo(item) ? `| ${docNo(item)}` : ""}
               </Text>
               <Text style={styles.itemSub}>
                 Airline: {item.airline || "-"} | COS: {item.cos || "-"}
@@ -278,6 +388,42 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
             </Text>
           </View>
         ))}
+
+        {baggageItems.length > 0 && (
+          <>
+            <View style={styles.sectionBar} wrap={false}>
+              <Text style={styles.sectionTitle}>BAGGAGE &amp; ADD-ONS</Text>
+              <Text style={styles.sectionTotal}>{fmtNum(invoice.baggageTotal)}</Text>
+            </View>
+            {baggageItems.map((item, idx) => (
+              <View style={styles.tRow} key={`b-${idx}`} wrap={false}>
+                <View style={styles.colDesc}>
+                  <Text style={styles.itemMain}>
+                    {item.type}
+                    {item.description ? ` — ${item.description}` : ""}
+                  </Text>
+                  {item.refNumber || item.note ? (
+                    <Text style={styles.itemSub}>
+                      {item.refNumber ? `Ref: ${item.refNumber}` : ""}
+                      {item.refNumber && item.note ? " | " : ""}
+                      {item.note ?? ""}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[styles.colPax, styles.paxText]}>{item.passengerName || "-"}</Text>
+                <Text style={[styles.colSector, styles.paxText]}>{item.type}</Text>
+                <Text style={[styles.colTotal, styles.totalText]}>{fmtNum(item.total)}</Text>
+              </View>
+            ))}
+          </>
+        )}
+
+        {serviceItems.length > 0 && (
+          <View style={styles.sectionBar} wrap={false}>
+            <Text style={styles.sectionTitle}>OTHER SERVICES</Text>
+            <Text style={styles.sectionTotal}>{fmtNum(invoice.otherServicesTotal)}</Text>
+          </View>
+        )}
 
         {serviceItems.map((item, idx) => (
           <View style={styles.tRow} key={`s-${idx}`} wrap={false}>
@@ -302,6 +448,30 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
           </Text>
         </View>
 
+        {showBf && (
+          <>
+            <View style={styles.sectionBar} wrap={false}>
+              <Text style={styles.sectionTitle}>BALANCE BROUGHT FORWARD</Text>
+              <Text style={styles.sectionTotal}>{fmtNum(bfTotal)}</Text>
+            </View>
+            {bfRows.map((r, idx) => (
+              <View style={styles.tRow} key={`bf-${idx}`} wrap={false}>
+                <View style={styles.colDesc}>
+                  <Text style={styles.itemMain}>Invoice {r.invoiceNumber}</Text>
+                  <Text style={styles.itemSub}>
+                    Issued: {r.issueDate} | Due: {r.dueDate}
+                  </Text>
+                </View>
+                <Text style={[styles.colPax, styles.paxText]}>Outstanding</Text>
+                <Text style={[styles.colSector, styles.paxText]}>
+                  Invoiced {fmtNum(r.invoiceTotal)} | Paid {fmtNum(r.paymentsReceivedTotal)}
+                </Text>
+                <Text style={[styles.colTotal, styles.totalText]}>{fmtNum(r.balanceDue)}</Text>
+              </View>
+            ))}
+          </>
+        )}
+
         <View style={styles.footerSection} wrap={false}>
           <View style={styles.footerLeft}>
             <Text style={styles.paymentNoteTitle}>Payment Details</Text>
@@ -317,29 +487,30 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
                 <Text style={styles.amexText}>AMEX</Text>
               </View>
             </View>
-            <Text style={styles.paymentNoteText}>
-              All credit card payments carry an additional charge: {invoice.cardSurchargeNote}
-            </Text>
             <Text style={styles.chequeNote}>
               All cheques should be drawn in favour of "Aeronaut Travels (Pvt) Ltd."
             </Text>
             <View style={styles.bankRow}>
               {bankAccounts.map((bank, idx) => (
                 <View style={styles.bankBox} key={idx}>
-                  <Text style={styles.bankName}>{bank.bankName}</Text>
+                  <Text style={styles.bankName}>{bank.accountName || bank.bankName}</Text>
                   <Text style={styles.bankLine}>{bank.accountNumber}</Text>
-                  <Text style={styles.bankLine}>Branch: {bank.branch}</Text>
-                  <Text style={styles.bankLineBold}>{idx === 0 ? "Nations Trust Bank PLC" : "Commercial Bank"}</Text>
-                  <Text style={styles.bankLine}>SWIFT: {bank.swift}</Text>
+                  <Text style={styles.bankLineBold}>{bank.bankName}</Text>
+                  {!!bank.branch && <Text style={styles.bankLine}>Branch: {bank.branch}</Text>}
+                  {!!bank.swift && <Text style={styles.bankLine}>SWIFT: {bank.swift}</Text>}
+                  {!!bank.note && <Text style={styles.bankLine}>{bank.note}</Text>}
                 </View>
               ))}
             </View>
 
-            {payments.length > 0 && (
+            {paymentLines.length > 0 && (
               <>
                 <Text style={styles.paymentsReceivedTitle}>PAYMENTS RECEIVED</Text>
-                {payments.map((p, idx) => (
-                  <View style={styles.paymentsReceivedRow} key={idx}>
+                {paymentLines.map((p, idx) => (
+                  <View style={styles.paymentsReceivedRow} key={p.key ?? idx}>
+                    {p.paymentNumber ? (
+                      <Text style={styles.paymentsRef}>PAYMENT NO. {p.paymentNumber}</Text>
+                    ) : null}
                     <Text style={styles.paymentsMethod}>{p.method.toUpperCase()}</Text>
                     <Text style={styles.paymentsAmount}>{fmtMoney(p.amount)}</Text>
                     <Text style={styles.paymentsDate}>on {p.date}</Text>
@@ -356,6 +527,10 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
                 <Text style={styles.totalsValue}>{fmtMoney(invoice.ticketSubtotal)}</Text>
               </View>
               <View style={styles.totalsRow}>
+                <Text style={styles.totalsLabel}>Baggage &amp; Add-ons</Text>
+                <Text style={styles.totalsValue}>{fmtMoney(invoice.baggageTotal)}</Text>
+              </View>
+              <View style={styles.totalsRow}>
                 <Text style={styles.totalsLabel}>Other Services</Text>
                 <Text style={styles.totalsValue}>{fmtMoney(invoice.otherServicesTotal)}</Text>
               </View>
@@ -367,10 +542,22 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
                 <Text style={styles.totalsLabel}>Payments Received</Text>
                 <Text style={styles.greenValue}>− {fmtMoney(invoice.paymentsReceivedTotal)}</Text>
               </View>
+              {showBf && (
+                <>
+                  <View style={styles.totalsRow}>
+                    <Text style={styles.totalsLabel}>This Invoice Balance</Text>
+                    <Text style={styles.totalsValue}>{fmtMoney(invoice.balanceDue)}</Text>
+                  </View>
+                  <View style={styles.totalsRow}>
+                    <Text style={styles.totalsLabel}>Balance Brought Forward</Text>
+                    <Text style={styles.totalsValue}>{fmtMoney(bfTotal)}</Text>
+                  </View>
+                </>
+              )}
             </View>
             <View style={styles.balanceRow}>
-              <Text style={styles.balanceLabel}>Balance Due</Text>
-              <Text style={styles.balanceValue}>{fmtMoney(invoice.balanceDue)}</Text>
+              <Text style={styles.balanceLabel}>{showBf ? "Total Balance Due" : "Balance Due"}</Text>
+              <Text style={styles.balanceValue}>{fmtMoney(totalBalanceDue)}</Text>
             </View>
 
             <View style={styles.signatureBlock}>
@@ -402,6 +589,20 @@ export function InvoiceDocument({ invoice, ticketItems, serviceItems, payments, 
           </View>
         </View>
       </Page>
+  );
+}
+
+export function InvoiceDocument(data: InvoicePdfData) {
+  return <Document title={data.invoice.invoiceNumber}>{InvoicePage(data)}</Document>;
+}
+
+/** One PDF holding every selected invoice, one A4 page per invoice, in the order given. */
+export function BulkInvoiceDocument({ invoices, title }: { invoices: InvoicePdfData[]; title?: string }) {
+  return (
+    <Document title={title ?? `Invoices (${invoices.length})`}>
+      {invoices.map((data, idx) =>
+        cloneElement(InvoicePage(data), { key: `${data.invoice.invoiceNumber}-${idx}` })
+      )}
     </Document>
   );
 }

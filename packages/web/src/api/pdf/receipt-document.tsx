@@ -1,4 +1,5 @@
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { BrandLockup } from "./logo";
 
 export type ReceiptPdfData = {
   receiptNumber: string;
@@ -135,10 +136,10 @@ export function ReceiptDocument({ data }: { data: ReceiptPdfData }) {
       <Page size="A4" style={styles.page}>
         {/* Header */}
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brandName}>AERONAUT TRAVELS</Text>
             <Text style={styles.tagline}>YOUR INTERNATIONAL TRAVEL PARTNER</Text>
-          </View>
+          </BrandLockup>
           <View>
             <Text style={styles.docTitle}>RECEIPT.</Text>
             <Text style={styles.docSubtitle}>OFFICIAL RECEIPT</Text>

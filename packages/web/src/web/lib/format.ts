@@ -41,3 +41,29 @@ export function statusColor(status: string) {
       return "bg-gray-100 text-gray-600 border-gray-200";
   }
 }
+
+/**
+ * PROFIT / LOSS presentation for a signed Markup total.
+ * The minus sign only exists internally to identify a loss — on Purchase
+ * Orders and the Full Master Sales Ledger it is shown as LOSS, never as a
+ * negative profit.
+ *   5,000.00  -> PROFIT LKR 5,000.00
+ *  -5,000.00  -> LOSS LKR 5,000.00
+ *   0         -> NO PROFIT / NO LOSS
+ */
+export type ProfitLoss = {
+  kind: "PROFIT" | "LOSS" | "NEUTRAL";
+  /** Always unsigned. */
+  amount: number;
+  /** "PROFIT LKR 5,000.00" | "LOSS LKR 5,000.00" | "NO PROFIT / NO LOSS" */
+  text: string;
+  /** "PROFIT" | "LOSS" | "NO PROFIT / NO LOSS" */
+  label: string;
+};
+
+export function profitLoss(markupTotal: number | null | undefined): ProfitLoss {
+  const v = Math.round((Number(markupTotal) || 0) * 100) / 100;
+  if (v > 0) return { kind: "PROFIT", amount: v, label: "PROFIT", text: `PROFIT LKR ${fmtNumber(v)}` };
+  if (v < 0) return { kind: "LOSS", amount: -v, label: "LOSS", text: `LOSS LKR ${fmtNumber(-v)}` };
+  return { kind: "NEUTRAL", amount: 0, label: "NO PROFIT / NO LOSS", text: "NO PROFIT / NO LOSS" };
+}

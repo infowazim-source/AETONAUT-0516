@@ -1,4 +1,5 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { BrandLockup } from "./logo";
 
 function fmtMoney(n: number) {
   return `LKR ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -60,7 +61,7 @@ const styles = StyleSheet.create({
   colTotal: { width: "13%", textAlign: "right" },
   colPaid: { width: "13%", textAlign: "right" },
   colBalance: { width: "13%", textAlign: "right" },
-  colStatus: { width: "18%" },
+  colStatus: { width: "18%", paddingLeft: 12 },
   td: { fontSize: 6.8, color: "#374151" },
   tdBold: { fontSize: 6.8, fontWeight: 700 },
   footerNote: { textAlign: "center", fontSize: 7, color: "#6B7280", marginTop: 24 },
@@ -92,10 +93,10 @@ export function InvoiceStatementDocument({
     <Document title={`Customer-Statement-${customer.customerCode}`}>
       <Page size="A4" style={styles.page} wrap>
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brandName}>AERONAUT TRAVELS</Text>
             <Text style={styles.tagline}>YOUR INTERNATIONAL TRAVEL PARTNER</Text>
-          </View>
+          </BrandLockup>
           <Text style={styles.docTitle}>CUSTOMER STATEMENT</Text>
         </View>
 

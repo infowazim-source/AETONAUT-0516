@@ -5,11 +5,13 @@ import { Layout, PageHeader } from "../components/layout";
 import { api } from "../lib/api";
 import { fmtMoney, todayIso, addDaysIso } from "../lib/format";
 import { Plus, Trash2, Save, ChevronDown, ChevronUp } from "lucide-react";
+import { GeneralCustomerPanel, isGeneralCustomer } from "../components/general-customer-panel";
 import type { TicketItem, ServiceItem, PaymentEntry } from "../types";
 import { SERVICE_TYPES, PAYMENT_METHODS, TICKET_TYPES, BSP_STATUSES, GDS_OPTIONS, COS_OPTIONS } from "../types";
 
 const emptyTicket = (): TicketItem => ({
   pnr: "",
+  alCode: "",
   ticketNo: "",
   passengerName: "",
   sector: "",
@@ -56,6 +58,10 @@ export default function InvoiceBuilderPage() {
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
+  // General Customer (walk-in) manual details
+  const [contactName, setContactName] = useState("");
+  const [customerRemark, setCustomerRemark] = useState("");
+  const [customerNotes, setCustomerNotes] = useState("");
   const [poId, setPoId] = useState<string>(poIdFromQuery || "");
   const [poNumber, setPoNumber] = useState("");
   const [pnr, setPnr] = useState("");
@@ -71,6 +77,13 @@ export default function InvoiceBuilderPage() {
   const [cardSurchargeNote, setCardSurchargeNote] = useState(
     "Visa & MasterCard +3.5% | AMEX +4% on the full amount."
   );
+  // Hidden by default — tick it to print the client's earlier unpaid invoices and roll
+  // them into the Total Balance Due.
+  const [showBroughtForward, setShowBroughtForward] = useState(false);
+  const [billToFields, setBillToFields] = useState<string[]>(["name", "company", "address"]);
+  // Option 2 prints the company ahead of the full name.
+  const [billToOption, setBillToOption] = useState<1 | 2>(1);
+  const billToOrder = billToOption === 2 ? ["company", "name", "address"] : ["name", "company", "address"];
 
   const customersQuery = useQuery({
     queryKey: ["customers"],
@@ -94,13 +107,22 @@ export default function InvoiceBuilderPage() {
       setPoNumber(po.poNumber);
       setPnr(po.pnr || "");
       if (po.customerId) setCustomerId(String(po.customerId));
+      const poCust = customersQuery.data?.customers.find((x: any) => x.id === po.customerId);
+      if (isGeneralCustomer(poCust)) {
+        setCustomerName(po.customerName || "");
+        setCustomerPhone(po.customerPhone || "");
+        setContactName(po.contactName || "");
+        setCustomerRemark(po.customerRemark || "");
+        setCustomerNotes(po.customerNotes || "");
+      }
     }
-  }, [poId, posQuery.data]);
+  }, [poId, posQuery.data, customersQuery.data]);
 
   // Prefill customer fields when selecting existing customer
   useEffect(() => {
     if (!customerId) return;
     const c = customersQuery.data?.customers.find((x: any) => String(x.id) === customerId);
+    if (isGeneralCustomer(c)) return; // walk-in: details are keyed in by hand
     if (c) {
       setCustomerName(c.name);
       setCustomerCompany(c.company || "");
@@ -120,6 +142,9 @@ export default function InvoiceBuilderPage() {
     setCustomerAddress(d.invoice.customerAddress || "");
     setCustomerPhone(d.invoice.customerPhone || "");
     setCustomerEmail(d.invoice.customerEmail || "");
+    setContactName(d.invoice.contactName || "");
+    setCustomerRemark(d.invoice.customerRemark || "");
+    setCustomerNotes(d.invoice.customerNotes || "");
     setPoId(d.invoice.poId ? String(d.invoice.poId) : "");
     setPoNumber(d.invoice.poNumber || "");
     setPnr(d.invoice.pnr || "");
@@ -129,6 +154,12 @@ export default function InvoiceBuilderPage() {
     setIssueDate(d.invoice.issueDate);
     setDueDate(d.invoice.dueDate);
     setCardSurchargeNote(d.invoice.cardSurchargeNote || "");
+    setShowBroughtForward(d.invoice.showBroughtForward === true);
+    {
+      const f = String(d.invoice.billToFields ?? "name,company").split(",").filter(Boolean);
+      setBillToFields(f);
+      setBillToOption(f.includes("company") && f.indexOf("company") < (f.includes("name") ? f.indexOf("name") : 99) ? 2 : 1);
+    }
     setTicketItems(d.ticketItems.length ? d.ticketItems : [emptyTicket()]);
     setServiceItems(d.serviceItems);
     setPayments(d.payments);
@@ -149,6 +180,9 @@ export default function InvoiceBuilderPage() {
   );
   const balanceDue = invoiceTotal - paymentsReceivedTotal;
 
+  const selectedCustomer = (customersQuery.data?.customers ?? []).find((x: any) => String(x.id) === customerId);
+  const isGeneral = isGeneralCustomer(selectedCustomer);
+
   const buildPayload = () => ({
     customerId: customerId ? Number(customerId) : null,
     customerName,
@@ -156,6 +190,9 @@ export default function InvoiceBuilderPage() {
     customerAddress,
     customerPhone,
     customerEmail,
+    contactName: isGeneral ? contactName : null,
+    customerRemark: isGeneral ? customerRemark : null,
+    customerNotes: isGeneral ? customerNotes : null,
     poId: poId ? Number(poId) : null,
     poNumber,
     pnr,
@@ -165,6 +202,8 @@ export default function InvoiceBuilderPage() {
     issueDate,
     dueDate,
     cardSurchargeNote,
+    showBroughtForward,
+    billToFields: billToOrder.filter((k) => billToFields.includes(k)).join(",") || "name",
     ticketItems: ticketItems.filter((i) => i.passengerName.trim() !== ""),
     serviceItems: serviceItems.filter((i) => i.description.trim() !== ""),
     payments: payments.filter((p) => Number(p.amount) > 0),
@@ -280,7 +319,19 @@ export default function InvoiceBuilderPage() {
             <Field label="Existing Customer">
               <select
                 value={customerId}
-                onChange={(e) => setCustomerId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const nextCust = (customersQuery.data?.customers ?? []).find((x: any) => String(x.id) === next);
+                  // Switching onto General Customer starts from a blank Bill To.
+                  if (isGeneralCustomer(nextCust) && !isGeneral) {
+                    setCustomerName("");
+                    setCustomerCompany("");
+                    setCustomerAddress("");
+                    setCustomerPhone("");
+                    setCustomerEmail("");
+                  }
+                  setCustomerId(next);
+                }}
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
               >
                 <option value="">New / Manual entry</option>
@@ -291,6 +342,28 @@ export default function InvoiceBuilderPage() {
                 ))}
               </select>
             </Field>
+          </div>
+          {isGeneral ? (
+            <div className="mt-4">
+              <GeneralCustomerPanel
+                value={{
+                  billToName: customerName,
+                  contactNo: customerPhone,
+                  customerName: contactName,
+                  remark: customerRemark,
+                  notes: customerNotes,
+                }}
+                onChange={(p) => {
+                  if (p.billToName !== undefined) setCustomerName(p.billToName);
+                  if (p.contactNo !== undefined) setCustomerPhone(p.contactNo);
+                  if (p.customerName !== undefined) setContactName(p.customerName);
+                  if (p.remark !== undefined) setCustomerRemark(p.remark);
+                  if (p.notes !== undefined) setCustomerNotes(p.notes);
+                }}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-4 mt-4">
             <Field label="Customer Name *">
               <input
                 value={customerName}
@@ -326,7 +399,64 @@ export default function InvoiceBuilderPage() {
                 className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
               />
             </Field>
-          </div>
+            </div>
+          )}
+          {!isGeneral && (
+            <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 space-y-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                Bill To layout on invoice
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                {([
+                  [1, "Option 1 (default)", ["name", "company", "address"]],
+                  [2, "Option 2", ["company", "name", "address"]],
+                ] as const).map(([opt, title, order]) => {
+                  const active = billToOption === opt;
+                  return (
+                    <label
+                      key={opt}
+                      className={`cursor-pointer rounded-lg border px-3 py-2 text-sm ${
+                        active ? "border-blue-500 bg-blue-50" : "border-gray-200 bg-white"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="billToOption"
+                          checked={active}
+                          onChange={() => setBillToOption(opt)}
+                        />
+                        <span className="font-medium text-gray-900">{title}</span>
+                      </div>
+                      <div className="mt-1 pl-6 text-xs text-gray-500">
+                        {order.map((k) => ({ name: "Full Name", company: "Company", address: "Address" }[k])).join(" → ")}
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <span className="text-xs text-gray-500">Show:</span>
+                {([
+                  ["name", "Full Name"],
+                  ["company", "Company"],
+                  ["address", "Address"],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-1.5 text-sm text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={billToFields.includes(key)}
+                      onChange={(e) =>
+                        setBillToFields((cur) => (e.target.checked ? [...cur, key] : cur.filter((k) => k !== key)))
+                      }
+                      className="h-4 w-4 rounded border-gray-300"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </Section>
 
         {/* Ticket items */}
@@ -374,10 +504,18 @@ export default function InvoiceBuilderPage() {
                       className="col-span-2 border border-gray-200 rounded-md px-2 py-1.5 text-xs uppercase"
                     />
                     <input
-                      placeholder="Airline"
+                      placeholder="AL"
                       value={item.airline}
-                      onChange={(e) => updateRow(setTicketItems, idx, { airline: e.target.value.toUpperCase() })}
-                      className="col-span-1 border border-gray-200 rounded-md px-2 py-1.5 text-xs uppercase"
+                      onChange={(e) =>
+                        updateRow(setTicketItems, idx, {
+                          // AL code: up to 3 characters, letters and digits only.
+                          airline: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3),
+                        })
+                      }
+                      maxLength={3}
+                      pattern="[A-Za-z0-9]{1,3}"
+                      title="Airline code — max 3 characters, letters and numbers only (e.g. UL, 6E, 603)"
+                      className="col-span-1 border border-gray-200 rounded-md px-2 py-1.5 text-xs uppercase font-mono"
                     />
                     <select
                       value={item.cos}
@@ -421,7 +559,22 @@ export default function InvoiceBuilderPage() {
                   </div>
 
                   {expanded && (
-                    <div className="grid grid-cols-9 gap-2 pt-1 border-t border-gray-200">
+                    <div className="grid grid-cols-10 gap-2 pt-1 border-t border-gray-200">
+                      <MiniField label="AL Code">
+                        <input
+                          value={item.alCode ?? ""}
+                          onChange={(e) =>
+                            updateRow(setTicketItems, idx, {
+                              // Airline numeric code printed before the document no. e.g. 603
+                              alCode: e.target.value.replace(/[^0-9]/g, "").slice(0, 4),
+                            })
+                          }
+                          placeholder="603"
+                          maxLength={4}
+                          title="Airline numeric code — printed as 603-2903674362"
+                          className="w-full border border-gray-200 rounded-md px-1.5 py-1.5 text-xs font-mono"
+                        />
+                      </MiniField>
                       <MiniField label="Type">
                         <select
                           value={item.type}
@@ -648,12 +801,31 @@ export default function InvoiceBuilderPage() {
           )}
         </Section>
 
-        <Section title="Card Surcharge Note">
+        <Section title="Totals & Notes">
+          <label className="block text-[11px] font-semibold uppercase tracking-[0.09em] text-gray-500 mb-1.5">
+            Card Surcharge Note
+          </label>
           <input
             value={cardSurchargeNote}
             onChange={(e) => setCardSurchargeNote(e.target.value)}
             className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
           />
+
+          <label className="flex items-start gap-2.5 mt-4 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showBroughtForward}
+              onChange={(e) => setShowBroughtForward(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-blue-600"
+            />
+            <span>
+              <span className="block text-sm font-medium text-gray-900">Show Balance Brought Forward</span>
+              <span className="block text-[11px] text-gray-500 mt-0.5">
+                Prints this client's earlier unpaid invoices on the document and adds them to the Total
+                Balance Due. You can also flip this later from the invoice page.
+              </span>
+            </span>
+          </label>
         </Section>
       </div>
 

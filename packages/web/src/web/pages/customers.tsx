@@ -14,6 +14,7 @@ import { TravelersTab } from "../components/customer-tabs/travelers-tab";
 import { DocumentsTab } from "../components/customer-tabs/documents-tab";
 import { NotesTab } from "../components/customer-tabs/notes-tab";
 import { StatementTab } from "../components/customer-tabs/statement-tab";
+import { CustomerReportTab } from "../components/customer-tabs/customer-report-tab";
 import { InfoCard, InfoRow, GradientButton } from "../components/ui/info-card";
 import { ToggleSwitch } from "../components/ui/toggle-switch";
 import { ProgressBar } from "../components/ui/progress-bar";
@@ -38,9 +39,10 @@ import {
   CircleDollarSign,
   ShieldCheck,
   X,
+  ArrowLeft,
 } from "lucide-react";
 
-const TABS = ["Overview", "Invoices", "Purchase Orders", "Ledger", "Statement", "Travelers", "Documents", "Notes"] as const;
+const TABS = ["Overview", "Invoices", "Purchase Orders", "Ledger", "Customer Report", "Statement", "Travelers", "Documents", "Notes"] as const;
 type Tab = (typeof TABS)[number];
 
 const emptyForm = {
@@ -54,6 +56,16 @@ const emptyForm = {
   creditLimit: "0",
   classification: "Standard",
   priorityRank: "Normal",
+  // Profile block printed on the Customer Sales Report header.
+  businessType: "",
+  businessDetail: "",
+  businessRole: "",
+  bankName: "",
+  bankAccountNumber: "",
+  startingBalance: "0",
+  balanceType: "Debit",
+  startingBalanceDate: "",
+  openingBalanceRemarks: "",
 };
 
 export default function CustomersPage() {
@@ -66,7 +78,10 @@ export default function CustomersPage() {
   const [editMode, setEditMode] = useState(false);
   const [editForm, setEditForm] = useState(emptyForm);
   const [adjustLimitMode, setAdjustLimitMode] = useState(false);
+  const [formError, setFormError] = useState<{ message: string; duplicateId: number | null } | null>(null);
   const [newLimit, setNewLimit] = useState("");
+  /** Where the open profile was reached from, so Back returns there. */
+  const [hubOrigin, setHubOrigin] = useState<"registry" | "hub">("hub");
 
   const queryClient = useQueryClient();
 
@@ -86,14 +101,39 @@ export default function CustomersPage() {
 
   const selected = list.find((c) => c.id === selectedId) ?? filtered[0] ?? null;
 
+  /** Live duplicate hint while typing in the Add Client form — same rules as the API guard. */
+  const localDuplicate = useMemo(() => {
+    const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9@.]/g, "");
+    const normPhone = (v: unknown) => {
+      const d = String(v ?? "").replace(/\D/g, "");
+      return d.length > 9 ? d.slice(-9) : d;
+    };
+    const name = norm(addForm.name);
+    const company = norm(addForm.company);
+    const email = norm(addForm.email);
+    const phone = normPhone(addForm.phone);
+    if (!name && !email && !phone) return null;
+    return (
+      list.find((c) => {
+        if (name && norm(c.name) === name && norm(c.company) === company) return true;
+        if (email && norm(c.email) === email) return true;
+        if (phone && normPhone(c.phone) === phone) return true;
+        return false;
+      }) ?? null
+    );
+  }, [addForm.name, addForm.company, addForm.email, addForm.phone, list]);
+
   const createCustomer = useMutation({
     mutationFn: async () => {
       const res = await api.customers.$post({
-        json: { ...addForm, creditLimit: Number(addForm.creditLimit || 0) },
+        json: { ...addForm, creditLimit: Number(addForm.creditLimit || 0), startingBalance: Number(addForm.startingBalance || 0) },
       });
-      return res.json();
+      const data: any = await res.json();
+      if (!res.ok) throw Object.assign(new Error(data?.error || "Could not create the client."), { duplicateId: data?.duplicateId });
+      return data;
     },
     onSuccess: (data: any) => {
+      setFormError(null);
       queryClient.invalidateQueries({ queryKey: ["customers"] });
       setShowAddForm(false);
       setAddForm(emptyForm);
@@ -102,6 +142,7 @@ export default function CustomersPage() {
       setEditMode(false);
       setView("hub");
     },
+    onError: (e: any) => setFormError({ message: e.message, duplicateId: e.duplicateId ?? null }),
   });
 
   const updateCustomer = useMutation({
@@ -109,14 +150,18 @@ export default function CustomersPage() {
       if (!selected) return;
       const res = await api.customers[":id"].$put({
         param: { id: String(selected.id) },
-        json: { ...editForm, creditLimit: Number(editForm.creditLimit || 0) },
+        json: { ...editForm, creditLimit: Number(editForm.creditLimit || 0), startingBalance: Number(editForm.startingBalance || 0) },
       });
-      return res.json();
+      const data: any = await res.json();
+      if (!res.ok) throw Object.assign(new Error(data?.error || "Could not update the client."), { duplicateId: data?.duplicateId });
+      return data;
     },
     onSuccess: () => {
+      setFormError(null);
       queryClient.invalidateQueries({ queryKey: ["customers"] });
       setEditMode(false);
     },
+    onError: (e: any) => setFormError({ message: e.message, duplicateId: e.duplicateId ?? null }),
   });
 
   const adjustLimit = useMutation({
@@ -183,17 +228,34 @@ export default function CustomersPage() {
       creditLimit: String(c.creditLimit),
       classification: c.classification ?? "Standard",
       priorityRank: c.priorityRank ?? "Normal",
+      businessType: c.businessType ?? "",
+      businessDetail: c.businessDetail ?? "",
+      businessRole: c.businessRole ?? "",
+      bankName: c.bankName ?? "",
+      bankAccountNumber: c.bankAccountNumber ?? "",
+      startingBalance: String(c.startingBalance ?? 0),
+      startingBalanceDate: c.startingBalanceDate ?? "",
     });
     setEditMode(true);
   };
 
   const openInHub = (id: number, tab: Tab = "Overview", edit = false) => {
+    setHubOrigin(view);
     setSelectedId(id);
     setAdjustLimitMode(false);
     setActiveTab(tab);
     setView("hub");
     if (edit) startEdit(list.find((c) => c.id === id));
     else setEditMode(false);
+  };
+
+  /** Leave the open profile and return to whichever list the user came from. */
+  const goBack = () => {
+    setEditMode(false);
+    setAdjustLimitMode(false);
+    setSelectedId(null);
+    setActiveTab("Overview");
+    if (hubOrigin === "registry") setView("registry");
   };
 
   return (
@@ -232,7 +294,50 @@ export default function CustomersPage() {
       </div>
 
       {showAddForm && (
-        <div className="p-8 pb-0">
+        <div className="p-8 pb-0 space-y-3">
+          {formError && (
+            <div className="flex items-start justify-between gap-4 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
+              <p className="text-[12px] font-medium">{formError.message}</p>
+              <div className="flex items-center gap-3 shrink-0">
+                {formError.duplicateId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = formError.duplicateId!;
+                      setFormError(null);
+                      setShowAddForm(false);
+                      setAddForm(emptyForm);
+                      openInHub(id, "Overview");
+                    }}
+                    className="text-[11px] font-semibold underline underline-offset-2 hover:text-red-900"
+                  >
+                    Open existing profile
+                  </button>
+                )}
+                <button type="button" onClick={() => setFormError(null)} className="text-red-400 hover:text-red-700">
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+          {!formError && localDuplicate && (
+            <div className="flex items-center justify-between gap-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3">
+              <p className="text-[12px] font-medium">
+                Possible duplicate — {localDuplicate.name} ({localDuplicate.customerCode ?? "no code"}) already matches this name, phone or email.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddForm(false);
+                  setAddForm(emptyForm);
+                  openInHub(localDuplicate.id, "Overview");
+                }}
+                className="text-[11px] font-semibold underline underline-offset-2 hover:text-amber-900 shrink-0"
+              >
+                Open existing profile
+              </button>
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -251,6 +356,19 @@ export default function CustomersPage() {
             <div className="col-span-4">
               <TextField label="Address" value={addForm.address} onChange={(v) => setAddForm({ ...addForm, address: v })} />
             </div>
+            <div className="col-span-4 border-t border-gray-100 pt-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.09em] text-gray-400">Business & Bank Profile · printed on the Customer Sales Report</p>
+            </div>
+            <TextField label="Business Type" value={addForm.businessType} onChange={(v) => setAddForm({ ...addForm, businessType: v })} />
+            <TextField label="Business Detail" value={addForm.businessDetail} onChange={(v) => setAddForm({ ...addForm, businessDetail: v })} />
+            <TextField label="Role / Designation" value={addForm.businessRole} onChange={(v) => setAddForm({ ...addForm, businessRole: v })} />
+            <TextField label="Bank Name" value={addForm.bankName} onChange={(v) => setAddForm({ ...addForm, bankName: v })} />
+            <TextField label="Bank Account Number" value={addForm.bankAccountNumber} onChange={(v) => setAddForm({ ...addForm, bankAccountNumber: v })} />
+            <NumberField label="Starting Balance (LKR)" value={addForm.startingBalance} onChange={(v) => setAddForm({ ...addForm, startingBalance: v })} />
+            <SelectField label="Balance Type" value={addForm.balanceType} options={["Debit", "Credit"]} onChange={(v) => setAddForm({ ...addForm, balanceType: v })} />
+            <DateField label="Starting Balance As At" value={addForm.startingBalanceDate} onChange={(v) => setAddForm({ ...addForm, startingBalanceDate: v })} />
+            <TextField label="Opening Balance Remarks" value={addForm.openingBalanceRemarks} onChange={(v) => setAddForm({ ...addForm, openingBalanceRemarks: v })} />
+
             <div className="col-span-4 flex justify-end">
               <button
                 type="submit"
@@ -312,12 +430,14 @@ export default function CustomersPage() {
                   customer={c}
                   active={selected?.id === c.id}
                   onClick={() => {
+                    setHubOrigin("hub");
                     setSelectedId(c.id);
                     setEditMode(false);
                     setAdjustLimitMode(false);
                     setActiveTab("Overview");
                   }}
                   onStatement={() => {
+                    setHubOrigin("hub");
                     setSelectedId(c.id);
                     setEditMode(false);
                     setAdjustLimitMode(false);
@@ -338,6 +458,17 @@ export default function CustomersPage() {
             </div>
           ) : (
             <>
+              {/* Back — top-left of the profile preview, present on every tab */}
+              <div className="flex items-center">
+                <button
+                  onClick={goBack}
+                  className="flex items-center gap-1.5 border border-gray-200 bg-white hover:bg-gray-50 hover:text-blue-600 text-gray-600 text-xs font-medium px-3 py-2 rounded-lg"
+                >
+                  <ArrowLeft size={14} />
+                  {hubOrigin === "registry" ? "Back to Registry Table" : "Back to Client Directory"}
+                </button>
+              </div>
+
               {/* Profile header */}
               <div className="bg-white border border-gray-200 rounded-2xl p-6">
                 {editMode ? (
@@ -359,6 +490,15 @@ export default function CustomersPage() {
                     <div className="col-span-4">
                       <TextField label="Address" value={editForm.address} onChange={(v) => setEditForm({ ...editForm, address: v })} />
                     </div>
+            <div className="col-span-4 border-t border-gray-100 pt-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.09em] text-gray-400">Business & Bank Profile · printed on the Customer Sales Report</p>
+            </div>
+            <TextField label="Business Type" value={editForm.businessType} onChange={(v) => setEditForm({ ...editForm, businessType: v })} />
+            <TextField label="Business Detail" value={editForm.businessDetail} onChange={(v) => setEditForm({ ...editForm, businessDetail: v })} />
+            <TextField label="Role / Designation" value={editForm.businessRole} onChange={(v) => setEditForm({ ...editForm, businessRole: v })} />
+            <TextField label="Bank Name" value={editForm.bankName} onChange={(v) => setEditForm({ ...editForm, bankName: v })} />
+            <TextField label="Bank Account Number" value={editForm.bankAccountNumber} onChange={(v) => setEditForm({ ...editForm, bankAccountNumber: v })} />
+
                     <div className="col-span-4 flex justify-end gap-2">
                       <button type="button" onClick={() => setEditMode(false)} className="text-sm font-medium text-gray-500 px-4 py-2">
                         Cancel
@@ -528,7 +668,10 @@ export default function CustomersPage() {
                 creditLimit={selected.creditLimit}
                 outstandingDebt={selected.outstandingBalance ?? 0}
                 availableCredit={selected.availableCredit ?? selected.creditLimit}
+                unappliedCredit={selected.unappliedCredit ?? 0}
                 status={selected.status}
+                startingBalance={selected.startingBalance ?? 0}
+                balanceType={selected.balanceType ?? "Debit"}
               />
 
               {/* Tabs */}
@@ -555,6 +698,7 @@ export default function CustomersPage() {
                 {activeTab === "Ledger" && <LedgerTab customerId={selected.id} />}
                 {activeTab === "Travelers" && <TravelersTab customerId={selected.id} />}
                 {activeTab === "Documents" && <DocumentsTab customerId={selected.id} />}
+                {activeTab === "Customer Report" && <CustomerReportTab customerId={selected.id} customer={selected} />}
                 {activeTab === "Statement" && <StatementTab customerId={selected.id} />}
                 {activeTab === "Notes" && <NotesTab customerId={selected.id} />}
               </div>
@@ -619,6 +763,20 @@ function NumberField({ label, value, onChange }: { label: string; value: string;
       <span className="text-xs font-medium text-gray-500 mb-1 block">{label}</span>
       <input
         type="number"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+      />
+    </label>
+  );
+}
+
+function DateField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="block">
+      <span className="text-xs font-medium text-gray-500 mb-1 block">{label}</span>
+      <input
+        type="date"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"

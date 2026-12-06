@@ -3,6 +3,7 @@ import { api } from "../../lib/api";
 import { fmtMoney } from "../../lib/format";
 import { TrendingUp, Wallet, ShieldCheck, CalendarClock, FileStack } from "lucide-react";
 import type { Customer } from "../../types/customer";
+import { StartingBalanceCard } from "./starting-balance-card";
 
 export function OverviewTab({ customer }: { customer: Customer }) {
   const summaryQuery = useQuery({
@@ -14,13 +15,19 @@ export function OverviewTab({ customer }: { customer: Customer }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-6 gap-3">
         <Kpi icon={TrendingUp} label="Total Sales" value={s ? fmtMoney(s.totalSales) : "—"} />
         <Kpi
           icon={Wallet}
           label="Outstanding Balance"
           value={s ? fmtMoney(s.outstandingBalance) : "—"}
           accent={s?.outstandingBalance > 0 ? "text-red-600" : undefined}
+        />
+        <Kpi
+          icon={Wallet}
+          label="Unapplied Credit"
+          value={s ? fmtMoney(s.unappliedCredit ?? 0) : "—"}
+          accent={s?.unappliedCredit > 0 ? "text-blue-600" : undefined}
         />
         <Kpi icon={ShieldCheck} label="Available Credit" value={s ? fmtMoney(s.availableCredit) : "—"} />
         <Kpi
@@ -30,6 +37,8 @@ export function OverviewTab({ customer }: { customer: Customer }) {
         />
         <Kpi icon={FileStack} label="Open Invoices" value={s ? String(s.openInvoices) : "—"} />
       </div>
+
+      <StartingBalanceCard customer={customer} />
 
       <div className="bg-white border border-gray-200 rounded-2xl p-5">
         <h3 className="text-sm font-semibold text-gray-900 mb-4">CRM Status Logs</h3>

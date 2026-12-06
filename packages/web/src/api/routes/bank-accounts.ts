@@ -16,10 +16,12 @@ export const bankAccounts = new Hono()
     const [row] = await db
       .insert(schema.bankAccounts)
       .values({
+        accountName: body.accountName ?? null,
         bankName: body.bankName,
         accountNumber: body.accountNumber,
         branch: body.branch ?? null,
         swift: body.swift ?? null,
+        note: body.note ?? null,
         sortOrder: body.sortOrder ?? 0,
       })
       .returning();
@@ -31,10 +33,12 @@ export const bankAccounts = new Hono()
     const [row] = await db
       .update(schema.bankAccounts)
       .set({
+        accountName: body.accountName ?? null,
         bankName: body.bankName,
         accountNumber: body.accountNumber,
         branch: body.branch ?? null,
         swift: body.swift ?? null,
+        note: body.note ?? null,
         sortOrder: body.sortOrder ?? 0,
       })
       .where(eq(schema.bankAccounts.id, id))

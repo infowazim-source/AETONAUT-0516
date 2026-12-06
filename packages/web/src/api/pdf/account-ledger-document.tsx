@@ -1,5 +1,6 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
 import type { AccountLedgerRow, AccountLedgerSummary } from "../routes/ledger";
+import { BrandLockup } from "./logo";
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -117,10 +118,10 @@ export function AccountLedgerDocument({
     <Document title="Account Ledger" author="Aeronaut Travels (Pvt) Ltd">
       <Page size="A4" style={styles.page} wrap>
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brand}>AERONAUT TRAVELS (PVT) LTD</Text>
             <Text style={styles.brandSub}>IATA Accredited Travel Agent · Wattala, Sri Lanka</Text>
-          </View>
+          </BrandLockup>
           <View>
             <Text style={styles.title}>ACCOUNT LEDGER</Text>
             <Text style={styles.titleSub}>Running account · Currency LKR</Text>

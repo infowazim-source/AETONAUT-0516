@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { MonthTabs, monthParams, useMonthFilter } from "../ui/month-tabs";
 import {
   Building2,
   FileSpreadsheet,
@@ -13,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { fmtDateShort } from "../../lib/format";
+import { DateSortToggle, sortByDate, type DateSortDir } from "../ui/date-sort-toggle";
 import { GradientButton } from "../ui/info-card";
 
 export type SegmentRow = {
@@ -61,15 +63,22 @@ const emptySummary: SegmentSummary = {
 
 export function SegmentCounterTab() {
   const [draft, setDraft] = useState(emptyFilters);
+  const [dateSort, setDateSort] = useState<DateSortDir>("desc");
   const [applied, setApplied] = useState(emptyFilters);
+  const monthFilter = useMonthFilter();
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     Object.entries(applied).forEach(([k, v]) => {
       if (v) params.set(k, v);
     });
+    // The month tab narrows the range the API already understands, so summaries
+    // and exports stay in step with the month on screen.
+    const range = monthParams(monthFilter.month, applied.dateFrom, applied.dateTo);
+    params.set("dateFrom", range.dateFrom);
+    params.set("dateTo", range.dateTo);
     return params.toString();
-  }, [applied]);
+  }, [applied, monthFilter.month]);
 
   const segmentsQuery = useQuery({
     queryKey: ["segment-counter", queryString],
@@ -87,7 +96,8 @@ export function SegmentCounterTab() {
     },
   });
 
-  const rows = segmentsQuery.data?.rows ?? [];
+  const rawRows = segmentsQuery.data?.rows ?? [];
+  const rows = useMemo(() => sortByDate(rawRows, (r) => r.issueDate, dateSort), [rawRows, dateSort]);
   const summary = segmentsQuery.data?.summary ?? emptySummary;
 
   const savePdf = () => window.open(`/api/segments/pdf${queryString ? `?${queryString}` : ""}`, "_blank");
@@ -148,6 +158,8 @@ export function SegmentCounterTab() {
       </div>
 
       <div className="p-8 space-y-5">
+        <MonthTabs value={monthFilter.month} onChange={monthFilter.setMonth} />
+
         <div className="grid grid-cols-4 gap-4">
           <StatCard icon={Route} label="Total Segments" value={String(summary.totalSegments)} accent="text-blue-600" />
           <StatCard icon={Ticket} label="Ticket Lines Counted" value={String(summary.tickets)} />
@@ -246,6 +258,7 @@ export function SegmentCounterTab() {
                       className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide whitespace-nowrap"
                     >
                       {h}
+                      {h === "Issue Date" && <DateSortToggle dir={dateSort} onChange={setDateSort} />}
                     </th>
                   ))}
                   <th className="px-4 py-2.5 text-right text-[10px] font-semibold text-white uppercase tracking-wide">

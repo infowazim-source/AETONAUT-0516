@@ -9,6 +9,14 @@ import { receipts } from "./routes/receipts";
 import { suppliers } from "./routes/suppliers";
 import { agents } from "./routes/agents";
 import { segments } from "./routes/segments";
+import { cashbook } from "./routes/cashbook";
+import { refunds } from "./routes/refunds";
+import { backupsRoute } from "./routes/backups";
+import { bspStock } from "./routes/bsp-stock";
+import { duePayments } from "./routes/due-payments";
+import { cheques } from "./routes/cheques";
+import { bspCheck } from "./routes/bsp-check";
+import { ticketRecord } from "./routes/ticket-record";
 
 const app = new Hono()
   .basePath('api')
@@ -23,7 +31,15 @@ const app = new Hono()
   .route('/receipts', receipts)
   .route('/suppliers', suppliers)
   .route('/agents', agents)
-  .route('/segments', segments);
+  .route('/segments', segments)
+  .route('/cashbook', cashbook)
+  .route('/refunds', refunds)
+  .route('/backups', backupsRoute)
+  .route('/bsp-stock', bspStock)
+  .route('/due-payments', duePayments)
+  .route('/cheques', cheques)
+  .route('/bsp-check', bspCheck)
+  .route('/ticket-record', ticketRecord);
 
 export type AppType = typeof app;
 export default app;

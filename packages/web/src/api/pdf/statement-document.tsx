@@ -1,4 +1,5 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { BrandLockup } from "./logo";
 
 function fmtMoney(n: number) {
   return `LKR ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -81,10 +82,10 @@ export function StatementDocument({
     <Document title={`Statement-${customer.customerCode}`}>
       <Page size="A4" style={styles.page} wrap>
         <View style={styles.headerRow}>
-          <View>
+          <BrandLockup>
             <Text style={styles.brandName}>AERONAUT TRAVELS</Text>
             <Text style={styles.tagline}>YOUR INTERNATIONAL TRAVEL PARTNER</Text>
-          </View>
+          </BrandLockup>
           <Text style={styles.docTitle}>STATEMENT</Text>
         </View>
 

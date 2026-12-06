@@ -5,23 +5,28 @@ import {
   ClipboardList,
   Users,
   Landmark,
-  Plane,
   BookOpenText,
   Receipt,
   Building2,
   UserRound,
+  Wallet,
+  Undo2,
+  ShieldCheck,
 } from "lucide-react";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/invoices", label: "Invoices", icon: FileText },
-  { href: "/receipts", label: "Payments & Receipts", icon: Receipt },
-  { href: "/master-ledger", label: "Master Ledger", icon: BookOpenText },
   { href: "/purchase-orders", label: "Purchase Orders", icon: ClipboardList },
+  { href: "/invoices", label: "Invoices", icon: FileText },
+  { href: "/master-ledger", label: "Master Ledger", icon: BookOpenText },
+  { href: "/receipts", label: "Payments & Receipts", icon: Receipt },
+  { href: "/cash-flow", label: "Daily Cash Flow", icon: Wallet },
+  { href: "/refunds", label: "Refund Center", icon: Undo2 },
   { href: "/customers", label: "Customers", icon: Users },
   { href: "/suppliers", label: "Supplier Hub", icon: Building2 },
   { href: "/agents", label: "Agent Hub", icon: UserRound },
   { href: "/bank-accounts", label: "Bank Accounts", icon: Landmark },
+  { href: "/backups", label: "Backup & Recovery", icon: ShieldCheck },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -31,9 +36,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#F7F8FA] flex">
       <aside className="w-64 shrink-0 bg-white border-r border-gray-200 flex flex-col">
         <div className="h-16 flex items-center gap-2 px-5 border-b border-gray-200">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center">
-            <Plane className="w-4.5 h-4.5 text-white" size={18} />
-          </div>
+          <img src="/logo.png" alt="Aeronaut Travels" className="w-9 h-9 object-contain" />
           <div>
             <div className="font-semibold text-sm text-gray-900 leading-tight">
               AERONAUT TRAVELS

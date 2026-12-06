@@ -7,14 +7,20 @@ export function CreditSummaryPanel({
   creditLimit,
   outstandingDebt,
   availableCredit,
+  unappliedCredit = 0,
   status,
+  startingBalance = 0,
+  balanceType = "Debit",
 }: {
   customerId: number;
   customerCode: string | null;
   creditLimit: number;
   outstandingDebt: number;
   availableCredit: number;
+  unappliedCredit?: number;
   status: string;
+  startingBalance?: number;
+  balanceType?: string;
 }) {
   return (
     <div className="rounded-2xl p-6 bg-gradient-to-br from-[#0B1220] via-[#111827] to-[#1E1B4B] text-white relative overflow-hidden">
@@ -26,11 +32,21 @@ export function CreditSummaryPanel({
           <RefreshCw size={11} /> REGISTRY SYNC
         </span>
       </div>
-      <div className="relative grid grid-cols-5 gap-6">
+      <div className="relative grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-6">
         <SummaryItem label="Customer ID" value={customerCode || `CUST-${String(customerId).padStart(5, "0")}`} />
         <SummaryItem label="Ceiling Limit" value={fmtMoney(creditLimit)} />
         <SummaryItem label="Outstanding Debt" value={fmtMoney(outstandingDebt)} accent={outstandingDebt > 0 ? "text-red-400" : undefined} />
+        <SummaryItem
+          label="Unapplied Credit"
+          value={fmtMoney(unappliedCredit)}
+          accent={unappliedCredit > 0 ? "text-blue-400" : undefined}
+        />
         <SummaryItem label="Available Credit" value={fmtMoney(availableCredit)} accent="text-emerald-400" />
+        <SummaryItem
+          label="Starting Balance"
+          value={`${fmtMoney(startingBalance)} (${balanceType === "Credit" ? "Cr" : "Dr"})`}
+          accent={balanceType === "Credit" ? "text-emerald-400" : "text-amber-400"}
+        />
         <SummaryItem label="Credit Status" value={status.toUpperCase()} />
       </div>
     </div>

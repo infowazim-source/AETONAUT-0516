@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 
-export async function renderInvoiceStatementExcel(customer: any, rows: any[], summary: any) {
+export async function renderInvoiceStatementExcel(customer: any, rows: any[], summary: any, periodLabel = "All Time") {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Aeronaut Travels (Pvt) Ltd";
   const sheet = workbook.addWorksheet("Customer Statement");
@@ -13,8 +13,11 @@ export async function renderInvoiceStatementExcel(customer: any, rows: any[], su
   sheet.getCell("B3").value = customer.customerCode ?? "";
   sheet.getCell("A4").value = "Generated:";
   sheet.getCell("B4").value = new Date().toISOString().slice(0, 10);
+  sheet.getCell("D3").value = "Statement Period:";
+  sheet.getCell("E3").value = periodLabel;
   sheet.getCell("A3").font = { bold: true };
   sheet.getCell("A4").font = { bold: true };
+  sheet.getCell("D3").font = { bold: true };
 
   sheet.getCell("A6").value = "Total Invoices";
   sheet.getCell("B6").value = summary.totalInvoices;

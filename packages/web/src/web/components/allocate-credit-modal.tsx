@@ -154,7 +154,17 @@ export function AllocateCreditModal({
                 <tbody className="divide-y divide-slate-100">
                   {openInvoices.map((inv) => (
                     <tr key={inv.id} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-2 font-semibold text-slate-800">{inv.invoiceNumber}</td>
+                      <td className="px-4 py-2 font-semibold">
+                        <a
+                          href={`/invoices/${inv.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="View invoice details"
+                          className="text-blue-600 hover:text-blue-800 hover:underline underline-offset-2"
+                        >
+                          {inv.invoiceNumber}
+                        </a>
+                      </td>
                       <td className="px-3 py-2 text-slate-600">{fmtDateShort(inv.issueDate)}</td>
                       <td className="px-3 py-2">
                         <span className={inv.overdue ? "text-red-600 font-medium" : "text-slate-600"}>

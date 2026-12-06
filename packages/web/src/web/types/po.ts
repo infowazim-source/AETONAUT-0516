@@ -26,6 +26,8 @@ export type PoBaggageItem = {
   type: string;
   description: string;
   passengerRef: string;
+  refNumber: string;
+  note: string;
   price: number | string;
   tax: number | string;
   serviceFee: number | string;
@@ -102,25 +104,137 @@ export const TARGET_SERVICES = [
   CUSTOM_TARGET_SERVICE,
 ];
 
-export const AIRLINES = [
-  "Sri Lankan Airline (UL)",
-  "Emirates (EK)",
-  "Qatar Airways (QR)",
-  "Etihad Airways (EY)",
-  "Singapore Airlines (SQ)",
-  "Cathay Pacific (CX)",
-  "Air India (AI)",
-  "IndiGo (6E)",
-  "Malaysia Airlines (MH)",
-  "Thai Airways (TG)",
-  "Turkish Airlines (TK)",
-  "Saudia (SV)",
-  "Oman Air (WY)",
-  "Kuwait Airways (KU)",
-  "flydubai (FZ)",
-  "Air Arabia (G9)",
-  "Other Carrier",
+/**
+ * Airline master list — grouped by region. Each entry keeps the display label
+ * "Name (IATA)" so existing purchase orders and reports stay readable, and the
+ * 2-character designator is exposed separately for the AL / ticket-stock fields.
+ */
+export type AirlineEntry = { name: string; code: string; region: string };
+
+export const AIRLINE_LIST: AirlineEntry[] = [
+  // Sri Lanka & Middle East
+  { name: "SriLankan Airlines", code: "UL", region: "Sri Lanka / Middle East" },
+  { name: "Emirates", code: "EK", region: "Sri Lanka / Middle East" },
+  { name: "Qatar Airways", code: "QR", region: "Sri Lanka / Middle East" },
+  { name: "Etihad Airways", code: "EY", region: "Sri Lanka / Middle East" },
+  { name: "Saudia", code: "SV", region: "Sri Lanka / Middle East" },
+  { name: "Oman Air", code: "WY", region: "Sri Lanka / Middle East" },
+  { name: "Gulf Air", code: "GF", region: "Sri Lanka / Middle East" },
+  { name: "Kuwait Airways", code: "KU", region: "Sri Lanka / Middle East" },
+  { name: "flydubai", code: "FZ", region: "Sri Lanka / Middle East" },
+  { name: "Air Arabia", code: "G9", region: "Sri Lanka / Middle East" },
+  { name: "Jazeera Airways", code: "J9", region: "Sri Lanka / Middle East" },
+  { name: "SalamAir", code: "OV", region: "Sri Lanka / Middle East" },
+  { name: "Air Arabia Abu Dhabi", code: "3L", region: "Sri Lanka / Middle East" },
+  { name: "Royal Jordanian", code: "RJ", region: "Sri Lanka / Middle East" },
+  { name: "Middle East Airlines", code: "ME", region: "Sri Lanka / Middle East" },
+  { name: "FitsAir", code: "8D", region: "Sri Lanka / Middle East" },
+  // South Asia
+  { name: "Air India", code: "AI", region: "South Asia" },
+  { name: "IndiGo", code: "6E", region: "South Asia" },
+  { name: "Air India Express", code: "IX", region: "South Asia" },
+  { name: "Akasa Air", code: "QP", region: "South Asia" },
+  { name: "SpiceJet", code: "SG", region: "South Asia" },
+  { name: "Alliance Air", code: "9I", region: "South Asia" },
+  // South East Asia
+  { name: "Malaysia Airlines", code: "MH", region: "South East Asia" },
+  { name: "AirAsia", code: "AK", region: "South East Asia" },
+  { name: "Batik Air Malaysia", code: "OD", region: "South East Asia" },
+  { name: "Singapore Airlines", code: "SQ", region: "South East Asia" },
+  { name: "Scoot", code: "TR", region: "South East Asia" },
+  { name: "Thai Airways", code: "TG", region: "South East Asia" },
+  { name: "Bangkok Airways", code: "PG", region: "South East Asia" },
+  { name: "Thai AirAsia", code: "FD", region: "South East Asia" },
+  { name: "Vietnam Airlines", code: "VN", region: "South East Asia" },
+  { name: "VietJet Air", code: "VJ", region: "South East Asia" },
+  { name: "Cambodia Angkor Air", code: "K6", region: "South East Asia" },
+  { name: "Philippine Airlines", code: "PR", region: "South East Asia" },
+  { name: "Cebu Pacific", code: "5J", region: "South East Asia" },
+  { name: "Garuda Indonesia", code: "GA", region: "South East Asia" },
+  { name: "Indonesia AirAsia", code: "QZ", region: "South East Asia" },
+  // East Asia
+  { name: "Cathay Pacific", code: "CX", region: "East Asia" },
+  { name: "Hong Kong Airlines", code: "HX", region: "East Asia" },
+  { name: "China Airlines", code: "CI", region: "East Asia" },
+  { name: "EVA Air", code: "BR", region: "East Asia" },
+  { name: "China Southern", code: "CZ", region: "East Asia" },
+  { name: "China Eastern", code: "MU", region: "East Asia" },
+  { name: "Air China", code: "CA", region: "East Asia" },
+  { name: "Hainan Airlines", code: "HU", region: "East Asia" },
+  { name: "Korean Air", code: "KE", region: "East Asia" },
+  { name: "Asiana Airlines", code: "OZ", region: "East Asia" },
+  { name: "Japan Airlines", code: "JL", region: "East Asia" },
+  { name: "ANA / All Nippon Airways", code: "NH", region: "East Asia" },
+  // Europe & Turkey
+  { name: "Turkish Airlines", code: "TK", region: "Europe / Turkey" },
+  { name: "British Airways", code: "BA", region: "Europe / Turkey" },
+  { name: "Lufthansa", code: "LH", region: "Europe / Turkey" },
+  { name: "Air France", code: "AF", region: "Europe / Turkey" },
+  { name: "KLM Royal Dutch Airlines", code: "KL", region: "Europe / Turkey" },
+  { name: "Swiss International Air Lines", code: "LX", region: "Europe / Turkey" },
+  { name: "Austrian Airlines", code: "OS", region: "Europe / Turkey" },
+  { name: "Brussels Airlines", code: "SN", region: "Europe / Turkey" },
+  { name: "Finnair", code: "AY", region: "Europe / Turkey" },
+  { name: "ITA Airways", code: "AZ", region: "Europe / Turkey" },
+  { name: "Iberia", code: "IB", region: "Europe / Turkey" },
+  { name: "TAP Air Portugal", code: "TP", region: "Europe / Turkey" },
+  { name: "LOT Polish Airlines", code: "LO", region: "Europe / Turkey" },
+  { name: "SAS Scandinavian Airlines", code: "SK", region: "Europe / Turkey" },
+  { name: "Aegean Airlines", code: "A3", region: "Europe / Turkey" },
+  { name: "Aer Lingus", code: "EI", region: "Europe / Turkey" },
+  { name: "Virgin Atlantic", code: "VS", region: "Europe / Turkey" },
+  { name: "Wizz Air", code: "W6", region: "Europe / Turkey" },
+  { name: "Ryanair", code: "FR", region: "Europe / Turkey" },
+  { name: "easyJet", code: "U2", region: "Europe / Turkey" },
+  // Oceania
+  { name: "Qantas", code: "QF", region: "Australia / Pacific" },
+  { name: "Virgin Australia", code: "VA", region: "Australia / Pacific" },
+  { name: "Jetstar", code: "JQ", region: "Australia / Pacific" },
+  { name: "Air New Zealand", code: "NZ", region: "Australia / Pacific" },
+  { name: "Fiji Airways", code: "FJ", region: "Australia / Pacific" },
+  // Africa
+  { name: "Ethiopian Airlines", code: "ET", region: "Africa" },
+  { name: "Kenya Airways", code: "KQ", region: "Africa" },
+  { name: "EgyptAir", code: "MS", region: "Africa" },
+  { name: "South African Airways", code: "SA", region: "Africa" },
+  { name: "Air Mauritius", code: "MK", region: "Africa" },
+  { name: "RwandAir", code: "WB", region: "Africa" },
+  { name: "Air Seychelles", code: "HM", region: "Africa" },
+  { name: "Royal Air Maroc", code: "AT", region: "Africa" },
+  // Americas
+  { name: "American Airlines", code: "AA", region: "Americas" },
+  { name: "Delta Air Lines", code: "DL", region: "Americas" },
+  { name: "United Airlines", code: "UA", region: "Americas" },
+  { name: "Air Canada", code: "AC", region: "Americas" },
+  { name: "Alaska Airlines", code: "AS", region: "Americas" },
+  { name: "JetBlue", code: "B6", region: "Americas" },
+  { name: "Southwest Airlines", code: "WN", region: "Americas" },
+  { name: "Hawaiian Airlines", code: "HA", region: "Americas" },
+  { name: "Air Transat", code: "TS", region: "Americas" },
+  // Ticketing partner
+  { name: "Hahn Air", code: "HR", region: "Other" },
 ];
+
+export const airlineLabel = (a: AirlineEntry) => `${a.name} (${a.code})`;
+
+export const AIRLINES = [...AIRLINE_LIST.map(airlineLabel), "Other Carrier"];
+
+/** Options for the searchable airline picker: name, code and region are all searchable. */
+export const AIRLINE_OPTIONS = [
+  ...AIRLINE_LIST.map((a) => ({
+    value: airlineLabel(a),
+    label: airlineLabel(a),
+    hint: `${a.code} · ${a.region}`,
+    keywords: `${a.name} ${a.code} ${a.region}`,
+  })),
+  { value: "Other Carrier", label: "Other Carrier", hint: "Not listed", keywords: "other carrier misc" },
+];
+
+/** "Emirates (EK)" -> "EK" */
+export function airlineCodeFromLabel(label: string | null | undefined) {
+  const m = /\(([A-Z0-9]{2,3})\)\s*$/.exec(String(label ?? "").trim());
+  return m ? m[1] : null;
+}
 
 export const CARRIER_SUPPLIERS = [
   "BSP IATA - SL",
@@ -241,6 +355,8 @@ export const emptyBaggage = (): PoBaggageItem => ({
   type: "Extra Baggage",
   description: "",
   passengerRef: "",
+  refNumber: "",
+  note: "",
   price: "",
   tax: "",
   serviceFee: "",

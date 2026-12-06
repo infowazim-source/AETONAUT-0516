@@ -4,6 +4,7 @@ import { Layout, PageHeader } from "../components/layout";
 import { api } from "../lib/api";
 import { fmtDateShort, fmtMoney, fmtNumber, statusColor } from "../lib/format";
 import { groupByDay } from "../lib/day-groups";
+import { ChequeDueAlert } from "../components/dashboard/cheque-due-alert";
 import {
   FileText,
   ClipboardList,
@@ -79,7 +80,8 @@ export default function DashboardPage() {
   };
 
   // Recent transactions: latest 5 business days of invoicing activity.
-  const dayGroups = groupByDay(invoiceList as any[], (inv) => inv.issueDate).slice(0, 5);
+  // Take the 5 most recent days for the activity feed, then render them oldest-first.
+  const dayGroups = groupByDay(invoiceList as any[], (inv) => inv.issueDate).slice(-5);
 
   return (
     <Layout>
@@ -151,6 +153,9 @@ export default function DashboardPage() {
             pct={credit.totalDue > 0 ? (credit.totalNotYetDue / credit.totalDue) * 100 : 0}
           />
         </div>
+
+        {/* Cheque due date alert */}
+        <ChequeDueAlert />
 
         {/* Credit limit exceeded customers */}
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">

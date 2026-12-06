@@ -1,9 +1,13 @@
 export type LedgerRow = {
+  /** Drill-down targets for the clickable PO / Invoice cells. */
+  invoiceId?: number | null;
+  poId?: number | null;
   issueDate: string;
   type: string;
   poNumber: string | null;
   invoiceNumber: string;
   bookingRef: string | null;
+  carrierSupplier: string | null;
   gds: string | null;
   airline: string | null;
   agent: string | null;
@@ -36,6 +40,7 @@ export const LEDGER_COLUMNS: { key: keyof LedgerRow; label: string; align?: "rig
   { key: "poNumber", label: "PO Number" },
   { key: "invoiceNumber", label: "Invoice #" },
   { key: "bookingRef", label: "Booking Ref" },
+  { key: "carrierSupplier", label: "Carrier Supplier" },
   { key: "gds", label: "GDS" },
   { key: "airline", label: "AL" },
   { key: "agent", label: "Agent" },
@@ -71,6 +76,7 @@ export const CUSTOMER_COPY_KEYS: (keyof LedgerRow)[] = [
   "poNumber",
   "invoiceNumber",
   "bookingRef",
+  "carrierSupplier",
   "gds",
   "airline",
   "agent",

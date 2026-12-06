@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Layout } from "../components/layout";
 import { api } from "../lib/api";
-import { fmtNumber, fmtDateShort, todayIso, addDaysIso } from "../lib/format";
+import { fmtNumber, fmtDateShort, todayIso, addDaysIso, profitLoss } from "../lib/format";
 import { calcBaggage, calcPayment, calcPoTotals, calcService, countSegments, n } from "../lib/po-calc";
 import {
   Field,
@@ -17,11 +17,15 @@ import {
   AccentButton,
   HubCombo,
 } from "../components/po/po-fields";
+import { SearchableSelect } from "../components/po/searchable-select";
 import { TicketLedgerSection } from "../components/po/po-ticket-ledger";
+import { GeneralCustomerPanel, isGeneralCustomer } from "../components/general-customer-panel";
 import { PassengerInfoSection } from "../components/po/po-passenger-info";
 import { SmartDateInput, sanitizePnr } from "../components/po/smart-date-input";
+import { LinkedPaymentsPanel, useLinkedPaymentsSummary } from "../components/po/linked-payments-panel";
 import {
   AIRLINES,
+  AIRLINE_OPTIONS,
   BAGGAGE_TYPES,
   BOOKING_PURPOSES,
   OTHER_NOT_LISTED,
@@ -64,6 +68,9 @@ export default function PoBuilderPage() {
   const editId = params.id ? Number(params.id) : null;
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
+  // Receipts + cash-register money linked to this PO (or to its invoice).
+  const linkedSummary = useLinkedPaymentsSummary(editId);
+
 
   // ---- Section 1 header state
   const [poNumber, setPoNumber] = useState("");
@@ -77,6 +84,7 @@ export default function PoBuilderPage() {
   const [carrierSupplier, setCarrierSupplier] = useState("");
   const [gds, setGds] = useState("Galileo");
   const [bookingAgent, setBookingAgent] = useState("");
+
   const [pnr, setPnr] = useState("");
   const [bookingPnr, setBookingPnr] = useState("");
   const [bookingPurpose, setBookingPurpose] = useState("Ticket Issue");
@@ -89,6 +97,14 @@ export default function PoBuilderPage() {
 
   // ---- Section 2 client
   const [customerId, setCustomerId] = useState("");
+  // General Customer (walk-in) manual details
+  const [gcBillTo, setGcBillTo] = useState("");
+  const [gcPhone, setGcPhone] = useState("");
+  const [gcName, setGcName] = useState("");
+  const [gcRemark, setGcRemark] = useState("");
+  const [gcNotes, setGcNotes] = useState("");
+  const [clientError, setClientError] = useState<string | null>(null);
+  const clientRef = useRef<HTMLDivElement>(null);
 
   // ---- Sections 3-9
   const [tickets, setTicketsState] = useState<PoTicketItem[]>([emptyTicket()]);
@@ -177,6 +193,11 @@ export default function PoBuilderPage() {
     setPostBspSettlement(!!po.postBspSettlementLedger);
     setBaseCurrency(po.baseCurrency ?? "LKR");
     setCustomerId(po.customerId ? String(po.customerId) : "");
+    setGcBillTo(po.customerName ?? "");
+    setGcPhone(po.customerPhone ?? "");
+    setGcName(po.contactName ?? "");
+    setGcRemark(po.customerRemark ?? "");
+    setGcNotes(po.customerNotes ?? "");
     setGdsItinerary(po.gdsItinerary ?? "");
     setStatus(po.status ?? "Draft");
     setSavedId(po.id);
@@ -210,6 +231,8 @@ export default function PoBuilderPage() {
         type: b.type,
         description: b.description ?? "",
         passengerRef: b.passengerRef ?? "",
+        refNumber: b.refNumber ?? "",
+        note: b.note ?? "",
         price: b.price,
         tax: b.tax,
         serviceFee: b.serviceFee,
@@ -269,6 +292,7 @@ export default function PoBuilderPage() {
   const customers: any[] = (customersQuery.data as any)?.customers ?? [];
   const banks: any[] = (banksQuery.data as any)?.bankAccounts ?? [];
   const customer = customers.find((c) => String(c.id) === customerId) ?? null;
+  const isGeneral = isGeneralCustomer(customer);
 
   /** Carrier Supplier options come live from the Supplier Hub. */
   const supplierOptions = useMemo(() => {
@@ -288,16 +312,15 @@ export default function PoBuilderPage() {
     return [...names, OTHER_NOT_LISTED];
   }, [agentsQuery.data]);
 
-  // Seed the first ticket row from the header selections (new POs only).
+  // Seed the first ticket row's GDS from the header (new POs only).
+  // AL is intentionally left blank — it is always entered per ticket.
   useEffect(() => {
     if (editId) return;
     setTickets((prev) =>
-      prev.length === 1 && !prev[0].airline && !prev[0].gds && !prev[0].passengerName
-        ? [{ ...prev[0], airline: airlineSelection, gds }]
-        : prev
+      prev.length === 1 && !prev[0].gds && !prev[0].passengerName ? [{ ...prev[0], gds }] : prev
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [airlineSelection, gds, editId]);
+  }, [gds, editId]);
 
   // Preselect the first hub supplier/agent so the field is not stuck on "Other".
   useEffect(() => {
@@ -320,14 +343,21 @@ export default function PoBuilderPage() {
     [tickets, baggage, services, payments]
   );
 
+  /** PROFIT / LOSS derived straight from the signed Markup total. */
+  const pl = useMemo(() => profitLoss(totals.markupTotal), [totals.markupTotal]);
+
   const poLocked = ["Issued", "Completed", "Invoiced"].includes(status);
 
   const payload = () => ({
     poNumber,
     status,
     customerId: customerId ? Number(customerId) : null,
-    customerName: customer?.name ?? null,
+    customerName: isGeneral ? gcBillTo.trim() || customer?.name || null : customer?.name ?? null,
     customerCode: customer?.customerCode ?? null,
+    customerPhone: isGeneral ? gcPhone : null,
+    contactName: isGeneral ? gcName : null,
+    customerRemark: isGeneral ? gcRemark : null,
+    customerNotes: isGeneral ? gcNotes : null,
     targetService:
       targetService === CUSTOM_TARGET_SERVICE
         ? customTargetService.trim() || CUSTOM_TARGET_SERVICE
@@ -355,6 +385,22 @@ export default function PoBuilderPage() {
     passengers,
     payments,
   });
+
+  /** Client Account is mandatory — a PO cannot be saved or issued without a client. */
+  const requireClient = () => {
+    if (customerId && isGeneral && !gcBillTo.trim()) {
+      setClientError("Enter the Bill To Name for the General Customer before saving.");
+      clientRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return false;
+    }
+    if (customerId) {
+      setClientError(null);
+      return true;
+    }
+    setClientError("Select a Client Account before saving — Contact Registry & Client Hub is a required section.");
+    clientRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return false;
+  };
 
   const save = useMutation({
     mutationFn: async (nextStatus: string) => {
@@ -423,10 +469,10 @@ export default function PoBuilderPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <GhostButton onClick={() => save.mutate("Draft")}>
+          <GhostButton onClick={() => requireClient() && save.mutate("Draft")}>
             <Save size={13} /> {save.isPending ? "Saving..." : "Save Draft"}
           </GhostButton>
-          <AccentButton onClick={() => save.mutate("Issued")}>
+          <AccentButton onClick={() => requireClient() && save.mutate("Issued")}>
             <CheckCircle2 size={13} /> Issue Purchase Order
           </AccentButton>
         </div>
@@ -477,11 +523,16 @@ export default function PoBuilderPage() {
               </Field>
 
               <Field label="Airline Selection">
-                <HubCombo
+                {/* Picking "Other Carrier" turns this same box into a typing box. */}
+                <SearchableSelect
                   value={airlineSelection}
                   onChange={setAirlineSelection}
-                  options={[...AIRLINES]}
-                  placeholder="Type airline name..."
+                  options={AIRLINE_OPTIONS}
+                  placeholder="-- Choose airline --"
+                  searchPlaceholder="Search airline name or code (EK, UL, QR)..."
+                  emptyText="No airline matches that search"
+                  allowCustom
+                  customPlaceholder="Type carrier name / code (e.g. Air Astana KC)..."
                 />
               </Field>
               <Field label="Issue Date *">
@@ -607,17 +658,29 @@ export default function PoBuilderPage() {
               </GhostButton>
             }
           >
-            <div className="grid grid-cols-[1fr_1.4fr] gap-5 items-start">
-              <Field label="Select Client Account">
-                <SelectInput
+            <div ref={clientRef} className="grid grid-cols-[1fr_1.4fr] gap-5 items-start">
+              <Field label="Select Client Account *">
+                <div className={clientError ? "rounded-lg ring-2 ring-red-400" : ""}>
+                <SearchableSelect
                   value={customerId}
-                  onChange={setCustomerId}
+                  onChange={(v) => {
+                    setCustomerId(v);
+                    if (v) setClientError(null);
+                  }}
                   options={customers.map((c) => ({
                     value: String(c.id),
                     label: `${c.name} (${c.customerCode ?? "CUST"})`,
+                    hint: [c.customerCode, c.customerType, c.phone, c.email].filter(Boolean).join(" · "),
+                    keywords: [c.customerCode, c.customerType, c.phone, c.email, c.company, c.classification]
+                      .filter(Boolean)
+                      .join(" "),
                   }))}
                   placeholder="-- Choose client --"
+                  searchPlaceholder="Search name, code, phone or email..."
+                  emptyText="No client account matches"
                 />
+                </div>
+                {clientError && <p className="text-[11px] font-medium text-red-600 mt-1.5">{clientError}</p>}
               </Field>
 
               <div className="bg-gray-900 rounded-xl p-5">
@@ -658,6 +721,21 @@ export default function PoBuilderPage() {
                 </div>
               </div>
             </div>
+            {isGeneral && (
+              <div className="mt-5">
+                <GeneralCustomerPanel
+                  billToHint="Printed on the PO and carried onto the invoice as BILL TO"
+                  value={{ billToName: gcBillTo, contactNo: gcPhone, customerName: gcName, remark: gcRemark, notes: gcNotes }}
+                  onChange={(p) => {
+                    if (p.billToName !== undefined) setGcBillTo(p.billToName);
+                    if (p.contactNo !== undefined) setGcPhone(p.contactNo);
+                    if (p.customerName !== undefined) setGcName(p.customerName);
+                    if (p.remark !== undefined) setGcRemark(p.remark);
+                    if (p.notes !== undefined) setGcNotes(p.notes);
+                  }}
+                />
+              </div>
+            )}
           </Section>
 
           {/* ---------------- 3 + 4 ---------------- */}
@@ -666,7 +744,6 @@ export default function PoBuilderPage() {
             setTickets={setTickets}
             autoCopy={autoCopy}
             setAutoCopy={setAutoCopy}
-            defaultAirline={airlineSelection}
             defaultGds={gds}
           />
 
@@ -696,8 +773,9 @@ export default function PoBuilderPage() {
               </div>
             ) : (
               <LineTable
-                head={["Type", "Ancillary Description", "Passenger Ref", "Price", "Tax", "Svc Fee (GHA)", "Total", ""]}
-                widths="grid-cols-[150px_1fr_150px_110px_100px_110px_130px_28px]"
+                head={["Type", "Ancillary Description", "Passenger Ref", "Ref", "Note", "Price", "Tax", "Svc Fee (GHA)", "Total", ""]}
+                widths="grid-cols-[140px_minmax(220px,1fr)_140px_110px_minmax(160px,1fr)_100px_90px_110px_125px_28px]"
+                minWidth="min-w-[1340px]"
                 rows={baggage.map((b, i) => ({
                   key: i,
                   cells: [
@@ -711,6 +789,18 @@ export default function PoBuilderPage() {
                       value={b.passengerRef}
                       onChange={(v) => setBaggage(patch(baggage, i, { passengerRef: v }))}
                       placeholder="Primary Passenger"
+                    />,
+                    <TextInput
+                      value={b.refNumber}
+                      onChange={(v) => setBaggage(patch(baggage, i, { refNumber: v }))}
+                      mono
+                      upper
+                      placeholder="REF-0001"
+                    />,
+                    <TextInput
+                      value={b.note}
+                      onChange={(v) => setBaggage(patch(baggage, i, { note: v }))}
+                      placeholder="Note"
                     />,
                     <NumberInput value={b.price} onChange={(v) => setBaggage(patch(baggage, i, { price: v }))} />,
                     <NumberInput value={b.tax} onChange={(v) => setBaggage(patch(baggage, i, { tax: v }))} />,
@@ -756,7 +846,8 @@ export default function PoBuilderPage() {
             ) : (
               <LineTable
                 head={["Type", "Service Description", "Passenger Name", "Ref #", "Price", "Tax", "Other Fee", "Svc Fee (Markup)", "Total", ""]}
-                widths="grid-cols-[150px_1fr_140px_110px_100px_90px_100px_120px_130px_28px]"
+                widths="grid-cols-[140px_minmax(320px,2fr)_minmax(130px,1fr)_110px_100px_90px_100px_115px_125px_28px]"
+                minWidth="min-w-[1380px]"
                 rows={services.map((s, i) => ({
                   key: i,
                   cells: [
@@ -882,6 +973,8 @@ export default function PoBuilderPage() {
               </table>
             </div>
 
+            {editId ? <LinkedPaymentsPanel poId={editId} /> : null}
+
             <div className="bg-gray-50 border border-gray-200 rounded-xl p-5">
               <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-gray-500 mb-4">
                 Record New Payment Entry
@@ -959,17 +1052,29 @@ export default function PoBuilderPage() {
                 <p className="text-[11px] text-gray-400">Real-time balances of registered transactions for this PO.</p>
               </div>
               <div className="flex items-center gap-8">
-                <StatInline label="Total Received" value={`LKR ${fmtNumber(totals.totalReceived)}`} accent="text-emerald-600" />
-                <StatInline label="Total Paid" value={`LKR ${fmtNumber(totals.totalPaid)}`} accent="text-red-600" />
-                <StatInline label="Net Cash Position" value={`LKR ${fmtNumber(totals.netCashPosition)}`} />
+                <StatInline
+                  label="PO Lines Received"
+                  value={`LKR ${fmtNumber(totals.totalReceived)}`}
+                  accent="text-emerald-600"
+                />
+                <StatInline
+                  label="Linked Receipts / Cash"
+                  value={`LKR ${fmtNumber(linkedSummary.received)}`}
+                  accent="text-emerald-600"
+                />
+                <StatInline label="Total Paid" value={`LKR ${fmtNumber(totals.totalPaid + linkedSummary.paidOut)}`} accent="text-red-600" />
+                <StatInline
+                  label="Net Cash Position"
+                  value={`LKR ${fmtNumber(totals.netCashPosition + linkedSummary.received - linkedSummary.paidOut)}`}
+                />
               </div>
             </div>
           </Section>
         </div>
 
         {/* ---------------- Right: sticky audit rail ---------------- */}
-        <div className="w-[330px] shrink-0 space-y-5 sticky top-24">
-          <div className="bg-gray-900 rounded-2xl p-5">
+        <div className="w-[23%] min-w-[248px] max-w-[300px] shrink-0 space-y-5 sticky top-24">
+          <div className="bg-gray-900 rounded-2xl p-4">
             <div className="flex items-center justify-between mb-4">
               <p className="text-[11px] font-semibold tracking-[0.14em] text-white uppercase">Purchase Order</p>
               <span className="text-[9px] font-semibold tracking-wide uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-400/20 px-2 py-1 rounded-md">
@@ -981,25 +1086,46 @@ export default function PoBuilderPage() {
               Financial Audit Summary
             </p>
             <AuditRow label="Base Fare" value={totals.baseFareTotal} />
-            <AuditRow label="Commission Taken" value={totals.commissionTotal} accent="text-emerald-400" />
-            <AuditRow label="Markup" value={totals.markupTotal} accent="text-blue-300" />
+            <AuditRow
+              label="Commission Taken"
+              value={totals.commissionTotal}
+              accent={totals.commissionTotal < 0 ? "text-red-400" : "text-emerald-400"}
+            />
             <AuditRow label="Taxes & Levies" value={totals.taxTotal} />
-            <AuditRow label="Baggage and Add-ons" value={totals.baggageTotal} />
-            <AuditRow label="Other Services" value={totals.otherServicesTotal} />
+            <AuditRow
+              label="Markup"
+              value={totals.markupTotal}
+              accent={
+                totals.markupTotal > 0 ? "text-emerald-400" : totals.markupTotal < 0 ? "text-red-400" : "text-blue-300"
+              }
+            />
 
             <div className="border-t border-white/10 mt-3 pt-3">
-              <AuditRow label="Combined Ticket Total" value={totals.combinedTicketTotal} />
               <AuditRow label="Net Payable (Supplier)" value={totals.netPayableSupplier} accent="text-red-400" />
+              <AuditRow label="Combined Ticket Total" value={totals.combinedTicketTotal} />
+            </div>
+
+            <div className="border-t border-white/10 mt-3 pt-3">
+              <AuditRow label="Baggage and Add-ons" value={totals.baggageTotal} />
+              <AuditRow label="Other Services" value={totals.otherServicesTotal} />
             </div>
 
             <div className="border-t border-white/10 mt-3 pt-4">
               <p className="text-[9px] font-semibold tracking-[0.12em] text-gray-500 uppercase">
                 Grand Total Due — Customer
               </p>
-              <p className="text-2xl font-semibold text-white mt-1 tabular-nums">
-                Rs. {fmtNumber(totals.grandTotalCustomer)}
+              <p className="text-xl font-semibold text-white mt-1 tabular-nums break-words">
+                LKR {fmtNumber(totals.grandTotalCustomer)}
               </p>
-              <p className="text-[11px] text-emerald-400 mt-1">✓ Profit Rs. {fmtNumber(totals.profitTotal)}</p>
+              {/* Profit / Loss is never typed — it is the signed Markup total. */}
+              <p
+                className={`text-[11px] mt-1 font-medium ${
+                  pl.kind === "PROFIT" ? "text-emerald-400" : pl.kind === "LOSS" ? "text-red-400" : "text-gray-400"
+                }`}
+              >
+                {pl.kind === "PROFIT" ? "▲ " : pl.kind === "LOSS" ? "▼ " : ""}
+                {pl.text}
+              </p>
             </div>
 
             <div className="mt-4">
@@ -1038,14 +1164,14 @@ export default function PoBuilderPage() {
 
             <div className="border-t border-white/10 mt-4 pt-4 space-y-2.5">
               <button
-                onClick={() => save.mutate("Issued")}
+                onClick={() => requireClient() && save.mutate("Issued")}
                 disabled={save.isPending}
                 className="w-full flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white text-sm font-semibold py-2.5 rounded-lg"
               >
                 <CheckCircle2 size={15} /> Issue Purchase Order
               </button>
               <button
-                onClick={() => save.mutate("Draft")}
+                onClick={() => requireClient() && save.mutate("Draft")}
                 disabled={save.isPending}
                 className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-60 text-white text-sm font-medium py-2.5 rounded-lg"
               >
@@ -1058,7 +1184,7 @@ export default function PoBuilderPage() {
           </div>
 
           {/* PO approval panel */}
-          <div className="bg-white border border-gray-200 rounded-2xl p-5">
+          <div className="bg-white border border-gray-200 rounded-2xl p-4">
             <div className="flex items-center justify-between mb-3">
               <p className="text-[11px] font-semibold tracking-[0.12em] text-gray-900 uppercase">
                 PO Approval Panel
@@ -1074,14 +1200,14 @@ export default function PoBuilderPage() {
             </div>
 
             <button
-              onClick={() => save.mutate("Draft")}
+              onClick={() => requireClient() && save.mutate("Draft")}
               disabled={save.isPending}
               className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold py-2.5 rounded-lg mb-2.5"
             >
               <Save size={14} /> Save GDS Draft
             </button>
             <button
-              onClick={() => save.mutate("Issued")}
+              onClick={() => requireClient() && save.mutate("Issued")}
               disabled={save.isPending}
               className="w-full flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 disabled:opacity-60 text-white text-sm font-semibold py-2.5 rounded-lg mb-4"
             >
@@ -1156,14 +1282,17 @@ function LineTable({
   head,
   widths,
   rows,
+  minWidth = "min-w-[1050px]",
 }: {
   head: string[];
   widths: string;
   rows: { key: number; cells: React.ReactNode[] }[];
+  /** Wider tables (baggage, other services) need a bigger scroll floor. */
+  minWidth?: string;
 }) {
   return (
     <div className="overflow-x-auto -mx-1 px-1">
-      <div className="min-w-[1050px] border border-gray-200 rounded-xl">
+      <div className={`${minWidth} border border-gray-200 rounded-xl`}>
         <div
           className={`grid ${widths} gap-3 px-4 py-2.5 text-[9px] font-semibold uppercase tracking-[0.08em] text-gray-400 border-b border-gray-200`}
         >
@@ -1205,9 +1334,9 @@ function StatInline({ label, value, accent = "text-gray-900" }: { label: string;
 
 function AuditRow({ label, value, accent = "text-white" }: { label: string; value: number; accent?: string }) {
   return (
-    <div className="flex items-center justify-between py-[5px] border-b border-white/5">
-      <span className="text-[11px] text-gray-400">{label}</span>
-      <span className={`text-[12px] font-semibold font-mono ${accent}`}>Rs. {fmtNumber(value)}</span>
+    <div className="flex items-center justify-between gap-2 py-[5px] border-b border-white/5">
+      <span className="text-[11px] leading-tight text-gray-400 min-w-0">{label}</span>
+      <span className={`text-[12px] font-semibold font-mono whitespace-nowrap ${accent}`}>LKR {fmtNumber(value)}</span>
     </div>
   );
 }

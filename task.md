@@ -1,47 +1,21 @@
-# Task Log — v4: Invoice Delete Control + Customer Statement Center
+# Task: month tab bar (Jan-26 … Dec-26) on 9 sections
 
-## Scope decisions (practical simplifications given current schema)
-- No separate tax/notes/attachments tables exist on invoices yet — cascade delete covers: invoice header,
-  ticket items, service items, payments (all already onDelete:"cascade" FKs). Audit log entry written BEFORE
-  delete captures invoice number/customer/total for permanent record (acts as the "Archive Audit Table").
-- Customer Ledger (manual debit/credit) has no FK to invoices, so it is not touched by invoice delete —
-  matches existing architecture (ledger entries are manually maintained, not auto-synced).
-- "Delete Payments Also" vs "Unlink Payments Only": since invoicePayments are invoice-scoped child rows with
-  no independent existence in this schema, both options result in payment rows being removed with the invoice;
-  the distinction is preserved in the confirmation UI/audit reason text for clarity, not as different DB behavior.
-- Customer Type / Branch dropdown filters and Credit Notes/Refunds/Treasury are not part of current schema —
-  skipped. Statement Center filters implemented: Date From/To, Status; driven live from Invoice Center data
-  (real invoices/payments), not stale ledger snapshots.
+Shared: `src/web/components/ui/month-tabs.tsx` — `useMonthFilter()`, `MonthTabs`, `monthParams()`, `inMonth()`.
+Default = current month, auto-rolls (60s tick + focus). Year stepper keeps history reachable.
+Placement: first child of each section's content container, above filters/table.
 
-## Plan
-1. Schema: invoiceAuditLog (invoiceId nullable, invoiceNumber, action, performedBy, reason, detail, createdAt)
-2. API (invoices.ts): log audit on create/update; new routes:
-   - POST /:id/duplicate
-   - POST /:id/payments (quick record payment)
-   - GET /:id/audit
-   - DELETE /:id now logs a final "Deleted" audit entry (with reason + paymentAction) before cascading delete
-3. Frontend:
-   - components/invoice-actions-menu.tsx (dropdown: View/Edit/Download PDF/Print/Email/Duplicate/Record
-     Payment/Audit Trail/Delete)
-   - components/delete-invoice-modal.tsx (confirmation + checkbox gate + linked-payments radio choice)
-   - components/record-payment-modal.tsx
-   - components/audit-trail-modal.tsx
-   - Wire menu into invoice-detail.tsx and invoices.tsx (per-row)
-4. Customer Statement Center (replaces old ledger-based Statement tab with invoice-driven live view):
-   - API: GET /api/customers/:id/invoice-statement (filters: dateFrom, dateTo, status) -> rows + summary
-     (totalInvoices, totalSales, totalPayments, outstandingBalance, overdueAmount, creditBalance)
-   - GET /api/customers/:id/invoice-statement/pdf, /excel
-   - Frontend: rewrite statement-tab.tsx — filters row, summary bar, colored status table, action buttons
-     (Download PDF / Export Excel / Print / Email stub / View Invoice / Open Ledger / Audit Trail)
+| # | Section | File | Status |
+|---|---------|------|--------|
+| 1 | Purchase Order Register | pages/purchase-orders.tsx | wired (client filter on issueDate) |
+| 2 | Invoices | pages/invoices.tsx | wired (client filter on issueDate) |
+| 3 | Ledger (Account) | components/ledger/account-ledger-tab.tsx | todo (query params) |
+| 4 | Master Ledger | pages/master-ledger.tsx | todo (query params) |
+| 5 | IATA BSP Stock Register | components/ledger/bsp-stock-tab.tsx | todo |
+| 6 | Due Payments Report | components/ledger/due-payments-tab.tsx | todo (dueDate) |
+| 7 | Segment Counter | components/ledger/segment-counter-tab.tsx | todo |
+| 8 | Payments & Receipts | pages/receipts.tsx | todo (paymentDate) |
+| 9 | Daily Cash Flow & Cash Register | pages/cash-flow.tsx | todo |
 
-## Status: executing
+Query-param sections: intersect month with user From/To via `monthParams()` so summaries + exports match the month.
 
-## 04AUG26 — Payments & Receipts tab COMPLETE (verified)
-- receipt-form-modal.tsx + allocate-credit-modal.tsx created; /receipts route added to app.tsx
-- Fixed customer field: /api/customers returns `name` (not customerName)
-- bun run build clean
-- Verified live: 3 tabs, FIFO fill, save (RCPT-...-000002 LKR 900,000 → 2 invoices, 00035 Paid / 00036 Partial 109,002), receipt PDF w/ set-off table, Apply Credit modal, Invoice Set-Off tab w/ Reverse, Overpayments & Credit tab
-- Verified dashboard credit-exposure rewrite, /invoices Day-to-Day, /master-ledger Day-to-Day + Export
-### Pending
-- Wipe test data (awaiting user confirm)
-- Invoice delete UI (cascade modal), Customer Statement Center rewrite
+Verify: tsc, HMR, mb browser checks per route, `bun run build`, deliver.

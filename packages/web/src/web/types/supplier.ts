@@ -1,4 +1,8 @@
 export const SUPPLIER_TYPES = [
+  "BSP",
+  "B2B",
+  "IATA Agent",
+  "Agent",
   "Airline",
   "Hotel",
   "Visa",

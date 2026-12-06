@@ -13,9 +13,20 @@ export type Customer = {
   priorityRank: string | null;
   directTicketingProgram: boolean;
   lastBookingStatus: string | null;
+  businessType?: string | null;
+  businessDetail?: string | null;
+  businessRole?: string | null;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  startingBalance?: number | null;
+  balanceType?: "Debit" | "Credit" | null;
+  startingBalanceDate?: string | null;
+  openingBalanceRemarks?: string | null;
   createdAt: string;
   outstandingBalance?: number;
   availableCredit?: number;
+  /** Receipts received but not yet set off against any invoice. */
+  unappliedCredit?: number;
   totalInvoiced?: number;
   invoiceCount?: number;
 };

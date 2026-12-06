@@ -1,6 +1,7 @@
 export type TicketItem = {
   id?: number;
   pnr: string;
+  alCode: string;
   ticketNo: string;
   passengerName: string;
   sector: string;
@@ -29,6 +30,19 @@ export const COS_OPTIONS = [
   "Premium Economy",
 ];
 export const GDS_OPTIONS = ["Amadeus", "Sabre", "Galileo", "Abacus", "Other"];
+
+export type BaggageItem = {
+  id?: number;
+  type: string;
+  description: string | null;
+  passengerName: string | null;
+  refNumber: string | null;
+  note: string | null;
+  price?: number;
+  tax?: number;
+  serviceFee?: number;
+  total: number;
+};
 
 export type ServiceItem = {
   id?: number;
@@ -71,5 +85,14 @@ export const PAYMENT_METHODS = [
   "Card Payments",
   "Credit Card",
   "Debit Card",
+  "Customer Available Credit",
   "Other",
+];
+
+/** Bank accounts offered on the Record Payment / Receipt form. */
+export const RECEIPT_BANK_OPTIONS = [
+  "AT-Commercial Bank-01409",
+  "AT-NTB Bank-11036",
+  "WZ-COM BANK PERSONAL",
+  "WZ-NTB PERSONAL",
 ];

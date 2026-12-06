@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { MonthTabs, monthParams, useMonthFilter } from "../ui/month-tabs";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -13,8 +14,17 @@ import {
 } from "lucide-react";
 import { fmtDateShort, fmtMoney, fmtNumber } from "../../lib/format";
 import { GradientButton } from "../ui/info-card";
+import { DateSortToggle, sortByDate, type DateSortDir } from "../ui/date-sort-toggle";
+import { InvoiceLink, PoLink, ReceiptLink } from "./record-links";
 
 export type AccountLedgerRow = {
+  invoiceId?: number | null;
+  invoiceNumber?: string | null;
+  poId?: number | null;
+  poNumber?: string | null;
+  receiptId?: number | null;
+  receiptNumber?: string | null;
+  paymentNumber?: string | null;
   date: string;
   reference: string;
   description: string;
@@ -56,15 +66,22 @@ function typeBadge(type: string) {
 
 export function AccountLedgerTab() {
   const [draft, setDraft] = useState(emptyFilters);
+  const [dateSort, setDateSort] = useState<DateSortDir>("desc");
   const [applied, setApplied] = useState(emptyFilters);
+  const monthFilter = useMonthFilter();
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams();
     Object.entries(applied).forEach(([k, v]) => {
       if (v) params.set(k, v);
     });
+    // The month tab narrows the range the API already understands, so summaries
+    // and exports stay in step with the month on screen.
+    const range = monthParams(monthFilter.month, applied.dateFrom, applied.dateTo);
+    params.set("dateFrom", range.dateFrom);
+    params.set("dateTo", range.dateTo);
     return params.toString();
-  }, [applied]);
+  }, [applied, monthFilter.month]);
 
   const accountQuery = useQuery({
     queryKey: ["account-ledger", queryString],
@@ -82,7 +99,10 @@ export function AccountLedgerTab() {
     },
   });
 
-  const rows = accountQuery.data?.rows ?? [];
+  const rawRows = accountQuery.data?.rows ?? [];
+  // The running balance is computed chronologically server-side, so sorting only
+  // changes the display order of already-settled balances.
+  const rows = useMemo(() => sortByDate(rawRows, (r) => r.date, dateSort), [rawRows, dateSort]);
   const summary =
     accountQuery.data?.summary ??
     ({ entries: 0, totalDebit: 0, totalCredit: 0, closingBalance: 0, openingBalance: 0 } as AccountSummary);
@@ -144,6 +164,8 @@ export function AccountLedgerTab() {
       </div>
 
       <div className="p-8 space-y-5">
+        <MonthTabs value={monthFilter.month} onChange={monthFilter.setMonth} />
+
         <div className="grid grid-cols-4 gap-4">
           <StatCard icon={ArrowUpCircle} label="Total Debit (Invoiced)" value={fmtMoney(summary.totalDebit)} />
           <StatCard
@@ -233,11 +255,15 @@ export function AccountLedgerTab() {
         {/* Running account table */}
         <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full min-w-[980px] text-xs">
               <thead>
                 <tr className="bg-gray-900">
-                  <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide">Date</th>
+                  <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide whitespace-nowrap">
+                    Date
+                    <DateSortToggle dir={dateSort} onChange={setDateSort} />
+                  </th>
                   <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide">Reference</th>
+                  <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide">PO Number</th>
                   <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-white uppercase tracking-wide">Description</th>
                   <th className="px-4 py-2.5 text-right text-[10px] font-semibold text-white uppercase tracking-wide">Debit</th>
                   <th className="px-4 py-2.5 text-right text-[10px] font-semibold text-white uppercase tracking-wide">Credit</th>
@@ -247,13 +273,13 @@ export function AccountLedgerTab() {
               <tbody>
                 {accountQuery.isLoading ? (
                   <tr>
-                    <td colSpan={6} className="p-10 text-center text-sm text-gray-400">
+                    <td colSpan={7} className="p-10 text-center text-sm text-gray-400">
                       Loading...
                     </td>
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-10 text-center text-sm text-gray-400">
+                    <td colSpan={7} className="p-10 text-center text-sm text-gray-400">
                       No account movements match these filters.
                     </td>
                   </tr>
@@ -262,21 +288,51 @@ export function AccountLedgerTab() {
                     <tr key={`${row.reference}-${idx}`} className="border-b border-gray-50 hover:bg-gray-50">
                       <td className="px-4 py-2.5 text-gray-600 whitespace-nowrap">{fmtDateShort(row.date) || "-"}</td>
                       <td className="px-4 py-2.5 whitespace-nowrap">
-                        <span className="font-medium text-gray-900">{row.reference}</span>
+                        {/* Receipt Number is the primary drill-down on money-in rows. */}
+                        {row.receiptId ? (
+                          <ReceiptLink
+                            receiptId={row.receiptId}
+                            receiptNumber={row.receiptNumber ?? row.reference}
+                            paymentNumber={row.paymentNumber}
+                          />
+                        ) : row.invoiceId && row.reference === row.invoiceNumber ? (
+                          <InvoiceLink invoiceId={row.invoiceId} invoiceNumber={row.reference} />
+                        ) : (
+                          <span className="font-medium text-gray-900">{row.reference}</span>
+                        )}
                         <span
                           className={`ml-2 text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${typeBadge(row.type)}`}
                         >
                           {row.type}
                         </span>
+                        {/* Receipt rows carry the paying customer under the receipt number. */}
+                        {row.receiptId ? (
+                          <div className="mt-0.5 space-y-0.5">
+                            {row.customer && (
+                              <div className="text-[11px] font-medium text-gray-700">{row.customer}</div>
+                            )}
+                            {row.paymentNumber && (
+                              <div className="text-[10px] text-gray-400">{row.paymentNumber}</div>
+                            )}
+                          </div>
+                        ) : null}
                       </td>
-                      <td className="px-4 py-2.5 text-gray-600">{row.description}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-900">
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <PoLink poId={row.poId} poNumber={row.poNumber} />
+                        {row.invoiceNumber && row.reference !== row.invoiceNumber && (
+                          <span className="ml-2 text-[10px] text-gray-400">
+                            vs <InvoiceLink invoiceId={row.invoiceId} invoiceNumber={row.invoiceNumber} className="text-[10px]" />
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-gray-600 min-w-[280px]">{row.description}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-gray-900 whitespace-nowrap">
                         {row.debit ? fmtNumber(row.debit) : "-"}
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-600">
+                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-600 whitespace-nowrap">
                         {row.credit ? fmtNumber(row.credit) : "-"}
                       </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-gray-900">
+                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-gray-900 whitespace-nowrap">
                         {fmtNumber(row.balance)}
                       </td>
                     </tr>
@@ -286,7 +342,7 @@ export function AccountLedgerTab() {
               {rows.length > 0 && (
                 <tfoot>
                   <tr className="bg-gray-50 border-t-2 border-gray-900">
-                    <td colSpan={3} className="px-4 py-3 text-[11px] font-semibold text-gray-900 uppercase tracking-wide">
+                    <td colSpan={4} className="px-4 py-3 text-[11px] font-semibold text-gray-900 uppercase tracking-wide">
                       Total — {summary.entries} entries
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-900">

@@ -11,6 +11,7 @@ const ALL_COLS: Col[] = [
   { key: "poNumber", label: "PO NUMBER", width: 15 },
   { key: "invoiceNumber", label: "INVOICE #", width: 18 },
   { key: "bookingRef", label: "BOOKING REF", width: 13 },
+  { key: "carrierSupplier", label: "CARRIER SUPPLIER", width: 22 },
   { key: "gds", label: "GDS", width: 11 },
   { key: "airline", label: "AL", width: 6 },
   { key: "agent", label: "AGENT", width: 12 },
@@ -43,6 +44,7 @@ const CUSTOMER_COPY_KEYS: (keyof LedgerRow)[] = [
   "poNumber",
   "invoiceNumber",
   "bookingRef",
+  "carrierSupplier",
   "gds",
   "airline",
   "agent",
@@ -60,6 +62,19 @@ const CUSTOMER_COPY_KEYS: (keyof LedgerRow)[] = [
   "bspStatus",
   "paymentStatus",
 ];
+
+/** Signed markup -> amount only; the cell colour carries profit (green) / loss (red). */
+function plText(n: number) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function plArgb(n: number) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  if (v > 0) return "FF059669";
+  if (v < 0) return "FFDC2626";
+  return "FF9CA3AF";
+}
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
@@ -114,7 +129,10 @@ export async function renderLedgerExcel(
     : [
         ["Global Enterprise Sales", summary.globalSales],
         ["Consolidated GDS Cost", summary.consolidatedGdsCost],
-        ["Consolidated Markup Profit", summary.consolidatedMarkupProfit],
+        [
+          summary.consolidatedMarkupProfit < 0 ? "Consolidated Markup Loss" : "Consolidated Markup Profit",
+          Math.abs(summary.consolidatedMarkupProfit),
+        ],
         ["Outstanding Balance", summary.outstandingBalance],
       ];
 
@@ -147,6 +165,12 @@ export async function renderLedgerExcel(
       const raw = row[col.key];
       if (col.key === "issueDate" || col.key === "dueDate") {
         cell.value = fmtDate(raw as string);
+      } else if (col.key === "markup") {
+        cell.value = plText(Number(raw ?? 0));
+        cell.alignment = { horizontal: "right" };
+        cell.font = { size: 9, bold: true, color: { argb: plArgb(Number(raw ?? 0)) } };
+        cell.border = { bottom: { style: "hair", color: { argb: "FFE5E7EB" } } };
+        return;
       } else if (typeof raw === "number") {
         cell.value = raw;
         cell.numFmt = "#,##0.00";
@@ -163,7 +187,11 @@ export async function renderLedgerExcel(
   cols.forEach((col, i) => {
     const cell = sheet.getCell(totalRowIdx, i + 1);
     if (i === 0) cell.value = "TOTAL";
-    else if (col.money && col.key !== "commPercent") {
+    else if (col.key === "markup") {
+      const total = rows.reduce((s, r) => s + (Number(r.markup) || 0), 0);
+      cell.value = plText(total);
+      cell.alignment = { horizontal: "right" };
+    } else if (col.money && col.key !== "commPercent") {
       cell.value = rows.reduce((s, r) => s + (Number(r[col.key]) || 0), 0);
       cell.numFmt = "#,##0.00";
       cell.alignment = { horizontal: "right" };
